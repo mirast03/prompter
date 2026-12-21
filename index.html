@@ -351,7 +351,7 @@
         </div>
         <div class="field">
           <label for="fontSize">Размер шрифта <output id="fontSizeOut"></output></label>
-          <input type="range" id="fontSize" min="16" max="150" step="1">
+          <input type="range" id="fontSize" min="16" max="300" step="1">
         </div>
         <div class="row">
           <div class="field">
@@ -381,6 +381,7 @@
         <div class="field">
           <span class="label">Окно с текстом</span>
           <button class="btn" id="btnToCamera">📷 Поставить у камеры</button>
+          <button class="btn" id="btnBig">⬛ Крупно — 75% экрана</button>
           <span class="hint">Окно двигается мышкой за рамку, размер меняется за правый нижний угол.</span>
         </div>
       </div>
@@ -487,13 +488,14 @@ const SAMPLE_TEXT =
 
 const DEFAULTS = {
   text: SAMPLE_TEXT,
-  fontSize: 56,          // px
+  fontSize: 72,          // px
   textColor: '#ffffff',
   plateColor: '#000000',
   plateOpacity: 40,      // прозрачность подложки, %: 0 — сплошная, 100 — невидимая
   lineHeight: 1.4,
   align: 'left',         // 'left' | 'center'
-  win: null,             // {x, y, w, h} окна с текстом; null — поставить у камеры
+  win: null,             // {x, y, w, h} окна с текстом в режиме «Камера»; null — у камеры
+  winBlack: null,        // окно в режиме «Чёрный экран»; null — крупно, на 75% экрана
   speed: 30,             // 1..100
   direction: 'vertical', // 'vertical' — обычный суфлёр, 'horizontal' — бегущая строка
   mode: 'black',         // 'camera' | 'black'
@@ -665,8 +667,20 @@ function cameraRect() {
     // если расчёт дал что-то разумное — используем его
     if (fromScreen > 0 && fromScreen < innerWidth) camX = fromScreen;
   }
+  return { x: Math.round(camX - w / 2), y: 6, w, h, camX };
+}
+
+// Крупное окно: 75% экрана, по центру под камерой (для «Чёрного экрана»)
+function bigRect() {
+  const { camX } = cameraRect();
+  const w = Math.round(innerWidth * 0.75), h = Math.round(innerHeight * 0.75);
   return { x: Math.round(camX - w / 2), y: 6, w, h };
 }
+
+// У каждого режима своё окно: в «Камере» — небольшое под объективом,
+// в «Чёрном экране» — крупное, на 75% экрана
+function winKey() { return S.mode === 'black' ? 'winBlack' : 'win'; }
+function defaultRect() { return S.mode === 'black' ? bigRect() : cameraRect(); }
 
 // Вписать прямоугольник в границы окна браузера
 function fitRect(r) {
@@ -677,19 +691,22 @@ function fitRect(r) {
 
 let winRect = null; // фактический прямоугольник на экране
 function applyWinRect() {
-  winRect = fitRect(S.win || cameraRect());
+  const { x, y, w, h } = S[winKey()] || defaultRect();
+  winRect = fitRect({ x, y, w, h });
   win.style.left = winRect.x + 'px';
   win.style.top = winRect.y + 'px';
   win.style.width = winRect.w + 'px';
   win.style.height = winRect.h + 'px';
 }
 
-function placeAtCamera() {
-  S.win = cameraRect();
+function placeWin(rect) {
+  const { x, y, w, h } = rect;
+  S[winKey()] = { x, y, w, h };
   applyWinRect();
   onSettingsChanged();
 }
-$('#btnToCamera').addEventListener('click', placeAtCamera);
+$('#btnToCamera').addEventListener('click', () => placeWin(cameraRect()));
+$('#btnBig').addEventListener('click', () => placeWin(bigRect()));
 
 // Перетаскивание за рамку и изменение размера за угол (Pointer Events)
 (function setupWinDrag() {
@@ -712,7 +729,7 @@ $('#btnToCamera').addEventListener('click', placeAtCamera);
     const r = { ...drag.r };
     if (drag.mode === 'move') { r.x += dx; r.y += dy; }
     else { r.w += dx; r.h += dy; r.w = Math.min(r.w, innerWidth - r.x); r.h = Math.min(r.h, innerHeight - r.y); }
-    S.win = fitRect(r);
+    S[winKey()] = fitRect(r);
     applyWinRect();
   });
   const end = () => {
@@ -1073,6 +1090,7 @@ function showCamError(html) {
 let modeBinding;
 async function applyMode() {
   updateBackground();
+  applyWinRect();
   if (S.mode !== 'camera') {
     releaseCamera('view');
     showCamError('');
@@ -1089,6 +1107,7 @@ async function applyMode() {
     S.mode = 'black';
     modeBinding.sync();
     updateBackground();
+    applyWinRect();
     onSettingsChanged();
   }
 }
