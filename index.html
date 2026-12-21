@@ -314,6 +314,11 @@
   #voiceMeterBar.on { background: var(--ok); }
   #voiceMeterThr { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--warn); }
 
+  /* Состояние доступа к камере и микрофону */
+  .perm-chips { color: var(--text); }
+  .perm-chips span { white-space: nowrap; }
+  .perm-ok { color: var(--ok); } .perm-ask { color: var(--warn); } .perm-no { color: var(--danger); }
+
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
@@ -366,6 +371,11 @@
           <select id="camSelect"></select>
         </div>
         <div class="notice error" id="camMsg"></div>
+        <div class="field">
+          <span class="label">Доступ <span class="perm-chips"><span id="permCam"></span> <span id="permMic"></span></span></span>
+          <button class="btn" id="btnPerms">🔓 Разрешить навсегда</button>
+        </div>
+        <div class="notice info" id="permHelp" hidden></div>
         <button class="btn" id="btnFullscreen">⛶ Во весь экран</button>
       </div>
     </details>
@@ -501,6 +511,16 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// ===== Где запущен суфлёр =====
+const UA = navigator.userAgent;
+const PLATFORM = {
+  ios: /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1),
+  safari: /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(UA),
+  touch: matchMedia('(pointer: coarse)').matches,
+  phone: matchMedia('(max-width: 760px)').matches,
+  web: location.protocol === 'https:' || location.protocol === 'http:',
+};
 
 // Цвет #rrggbb + непрозрачность (0..1) → rgba()
 function hexToRgba(hex, alpha) {
@@ -1486,6 +1506,9 @@ function stopMicVad() {
 
 // --- Детектор 2: распознавание речи (если браузер умеет) ---
 function startRecognition() {
+  // в Safari распознавание просит отдельное разрешение и работает ненадёжно —
+  // там достаточно детектора громкости
+  if (PLATFORM.safari || PLATFORM.ios) return;
   const SpeechRec = getSpeechRec();
   if (!SpeechRec) { voice.srNote = 'Распознавание речи в этом браузере недоступно — текст едет по громкости голоса.'; return; }
   if (voice.rec || !voice.wanted) return;
@@ -1873,10 +1896,87 @@ bindings.push(
   bindCheck('optCountdown', 'countdown'),
 );
 
+// ===== Доступ к камере и микрофону: «Разрешить навсегда» =====
+// Сам сайт не может выдать себе постоянное разрешение — это решает браузер.
+// Поэтому показываем текущее состояние и точную инструкцию для своего браузера.
+const PERM_TEXT = { granted: ['✓', 'perm-ok', 'разрешено'], prompt: ['?', 'perm-ask', 'спросит'], denied: ['✕', 'perm-no', 'запрещено'] };
+
+async function permState(name) {
+  try { return (await navigator.permissions.query({ name })).state; } catch (_) { return 'unknown'; }
+}
+async function updatePerms() {
+  for (const [name, id, label] of [['camera', 'permCam', 'камера'], ['microphone', 'permMic', 'микрофон']]) {
+    const st = await permState(name);
+    const el = $('#' + id);
+    const t = PERM_TEXT[st];
+    el.className = t ? t[1] : '';
+    el.textContent = t ? `${t[0]} ${label}` : '';
+    el.title = t ? `${label}: ${t[2]}` : '';
+  }
+}
+// следим за изменениями (например, если разрешили в настройках сайта)
+['camera', 'microphone'].forEach((name) => {
+  if (!navigator.permissions) return;
+  navigator.permissions.query({ name }).then((st) => { st.onchange = updatePerms; }).catch(() => {});
+});
+
+function permHelpHtml() {
+  const host = location.host || 'mirast03.github.io';
+  if (!PLATFORM.web) {
+    return `<b>Суфлёр открыт как файл</b> — для файлов браузер не запоминает разрешение и спрашивает каждый раз.
+      Откройте его по ссылке <a href="${PUBLIC_URL}" target="_blank" style="color:var(--accent)">${PUBLIC_URL}</a>
+      (или установите оттуда в Dock): там достаточно один раз нажать «Разрешить».`;
+  }
+  if (PLATFORM.ios) {
+    return `<b>iPhone / iPad:</b>
+      <ol>
+        <li>Откройте <b>Настройки → Приложения → Safari</b>.</li>
+        <li>Внизу «Камера» → <b>«Разрешить»</b>, «Микрофон» → <b>«Разрешить»</b>.</li>
+      </ol>
+      Или только для суфлёра: в Safari нажмите <b>«аА»</b> слева от адреса → «Настройки веб-сайта» → Камера и Микрофон → «Разрешить».
+      Если суфлёр добавлен на экран «Домой», iOS иногда спрашивает снова после перезапуска — это ограничение iOS.`;
+  }
+  if (PLATFORM.safari) {
+    return `<b>Safari на Mac:</b>
+      <ol>
+        <li>Меню <b>Safari → Настройки для «${host}»…</b></li>
+        <li>«Камера» → <b>«Разрешить»</b>, «Микрофон» → <b>«Разрешить»</b>.</li>
+      </ol>
+      То же есть в <b>Safari → Настройки… → Веб-сайты</b> → «Камера» и «Микрофон».`;
+  }
+  return `<b>Chrome:</b>
+    <ol>
+      <li>Нажмите значок слева от адреса (настройки сайта).</li>
+      <li>«Камера» → <b>«Разрешить»</b>, «Микрофон» → <b>«Разрешить»</b>.</li>
+    </ol>
+    Chrome запомнит выбор для этого сайта навсегда — и для установленного в Dock суфлёра тоже.`;
+}
+
+$('#btnPerms').addEventListener('click', () => {
+  const el = $('#permHelp');
+  if (!el.hidden) { el.hidden = true; return; }
+  el.innerHTML = permHelpHtml() +
+    '<div class="row" style="margin-top:8px"><button class="btn small" id="permAsk">Запросить сейчас</button><button class="btn small" id="permClose">Понятно</button></div>';
+  el.hidden = false;
+  $('#permClose').addEventListener('click', () => { el.hidden = true; });
+  // один запрос сразу на камеру и микрофон — потом браузер их помнит
+  $('#permAsk').addEventListener('click', async () => {
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      st.getTracks().forEach((t) => t.stop());
+      notify('Доступ к камере и микрофону получен');
+      refreshCameraList();
+    } catch (err) {
+      $('#permHelp').insertAdjacentHTML('beforeend', '<div style="margin-top:8px">' + mediaErrorHtml(err, 'камере и микрофону') + '</div>');
+    }
+    updatePerms();
+  });
+});
+
 // ===== Приложение: установка, работа без интернета, «Поделиться» =====
 const PUBLIC_URL = 'https://mirast03.github.io/prompter/';
-const isWeb = location.protocol === 'https:' || location.protocol === 'http:';
-const isSafari = /^((?!chrome|chromium|android|crios|edg).)*safari/i.test(navigator.userAgent);
+const isWeb = PLATFORM.web;
+const isSafari = PLATFORM.safari;
 const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 // Офлайн-кэш работает только с сайта (https), не с локального файла
@@ -1933,6 +2033,7 @@ $('#btnShare').addEventListener('click', async () => {
 });
 
 // ===== Запуск =====
+updatePerms();
 applyHotkeysUI();
 document.body.classList.toggle('panel-collapsed', !S.panelOpen);
 applySections();
