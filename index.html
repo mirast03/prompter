@@ -4,6 +4,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Телесуфлёр</title>
+<!-- Приложение: иконка, установка в Dock (Chrome и Safari), работа без интернета -->
+<!-- манифест подключается из скрипта ниже: с локального файла Chrome его не загружает -->
+<script>
+  if (location.protocol === 'https:' || location.protocol === 'http:') {
+    document.write('<link rel="manifest" href="manifest.webmanifest">');
+  }
+</script>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#121419">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Суфлёр">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="Телесуфлёр для MacBook: текст под камерой, бегущая строка, запись видео, прокрутка под голос.">
 <style>
   /* ===== Базовые переменные оформления ===== */
   :root {
@@ -50,6 +66,8 @@
     display: flex; align-items: center; gap: 10px;
     padding: 14px 16px; border-bottom: 1px solid var(--panel-border);
   }
+  .app-icon { width: 26px; height: 26px; margin: -4px -2px -4px -6px; }
+  .install-hint { margin: 10px 12px 0; }
   .panel-head h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; letter-spacing: .2px; }
   .panel-body { flex: 1; overflow-y: auto; padding: 8px 12px 24px; }
   .panel-body::-webkit-scrollbar { width: 8px; }
@@ -328,8 +346,12 @@
 <!-- Боковая панель настроек -->
 <aside id="panel">
   <div class="panel-head">
+    <img class="app-icon" src="icons/icon.svg" alt="">
     <h1>Телесуфлёр</h1>
+    <button class="icon-btn" id="btnShare" title="Поделиться ссылкой на суфлёр">🔗</button>
+    <button class="icon-btn" id="btnInstall" title="Установить как приложение">⬇︎</button>
   </div>
+  <div class="install-hint notice info" id="installHint" hidden></div>
   <div class="panel-body">
 
     <details class="section" id="secMode" open>
@@ -1815,6 +1837,65 @@ bindings.push(
   bindCheck('optHotkeys', 'hotkeys', applyHotkeysUI),
   bindCheck('optCountdown', 'countdown'),
 );
+
+// ===== Приложение: установка, работа без интернета, «Поделиться» =====
+const PUBLIC_URL = 'https://mirast03.github.io/prompter/';
+const isWeb = location.protocol === 'https:' || location.protocol === 'http:';
+const isSafari = /^((?!chrome|chromium|android|crios|edg).)*safari/i.test(navigator.userAgent);
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+// Офлайн-кэш работает только с сайта (https), не с локального файла
+if (isWeb && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* без кэша приложение тоже работает */ });
+}
+
+let installPrompt = null; // системное окно установки Chrome
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+addEventListener('appinstalled', () => {
+  installPrompt = null;
+  $('#installHint').hidden = true;
+  notify('Суфлёр установлен — значок есть в Launchpad, его можно оставить в Dock');
+});
+
+function showInstallHint(html) {
+  const el = $('#installHint');
+  el.innerHTML = html + '<div style="margin-top:6px"><button class="btn small" id="installHintClose">Понятно</button></div>';
+  el.hidden = false;
+  $('#installHintClose').addEventListener('click', () => { el.hidden = true; });
+}
+
+$('#btnInstall').addEventListener('click', async () => {
+  if (installPrompt) {
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    installPrompt = null;
+    return;
+  }
+  if (!isWeb) {
+    showInstallHint(`Сейчас суфлёр открыт как файл — так его не установить. Откройте его по ссылке
+      <a href="${PUBLIC_URL}" target="_blank" style="color:var(--accent)">${PUBLIC_URL}</a> и нажмите эту кнопку там.`);
+  } else if (isSafari) {
+    showInstallHint('В Safari: меню <b>Файл → Добавить в Dock…</b> → «Добавить». Суфлёр появится в Dock как отдельная программа.');
+  } else {
+    showInstallHint('В Chrome: меню <b>⋮ → Трансляция, сохранение и отправка → Установить страницу как приложение</b> (или значок установки справа в адресной строке). Потом значок можно оставить в Dock.');
+  }
+});
+if (isInstalled()) $('#btnInstall').hidden = true;
+
+// Поделиться: системное меню (AirDrop, Сообщения…) или копирование ссылки
+$('#btnShare').addEventListener('click', async () => {
+  const url = isWeb ? location.origin + location.pathname : PUBLIC_URL;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Телесуфлёр', text: 'Телесуфлёр для MacBook', url }); return; }
+    catch (err) { if (err.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    notify('Ссылка скопирована: ' + url);
+  } catch (_) {
+    prompt('Скопируйте ссылку на суфлёр:', url);
+  }
+});
 
 // ===== Запуск =====
 applyHotkeysUI();

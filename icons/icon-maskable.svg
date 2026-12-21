@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#1e2747"/>
+      <stop offset="1" stop-color="#07090f"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#shine)"/>
+  <g transform="translate(512 512) scale(0.92) translate(-512 -512)">
+  <!-- полоса линии чтения -->
+  <rect x="190" y="468" width="644" height="84" rx="20" fill="#7aa2ff" opacity="0.16"/>
+  <path d="M206 482 L246 510 L206 538 Z" fill="#7aa2ff"/>
+  <!-- строки текста -->
+  <rect x="262" y="313" width="470" height="34" rx="17" fill="#ffffff" opacity="0.28"/><rect x="262" y="403" width="560" height="34" rx="17" fill="#ffffff" opacity="0.45"/><rect x="262" y="583" width="520" height="34" rx="17" fill="#ffffff" opacity="0.45"/><rect x="262" y="673" width="430" height="34" rx="17" fill="#ffffff" opacity="0.28"/>
+  <rect x="262" y="489" width="520" height="42" rx="21" fill="#ffffff"/>
+  <!-- объектив камеры -->
+  <circle cx="512" cy="200" r="26" fill="#05070c" stroke="#33406a" stroke-width="6"/>
+  <circle cx="520" cy="192" r="7" fill="#7aa2ff" opacity="0.85"/></g>
+</svg>
