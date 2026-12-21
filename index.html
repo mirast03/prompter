@@ -206,6 +206,23 @@
   .toast.warn { border-color: rgba(255,179,71,.6); }
   @keyframes toastIn { from { opacity: 0; transform: translateY(-6px); } }
 
+  /* Подсказка по горячим клавишам */
+  .keys { display: grid; gap: 4px; color: var(--muted); font-size: 12px; padding-left: 2px; }
+  .keys.off { opacity: .4; }
+  kbd {
+    display: inline-block; min-width: 20px; padding: 1px 5px; text-align: center;
+    border: 1px solid rgba(255,255,255,.18); border-bottom-width: 2px; border-radius: 4px;
+    font: 11px/1.4 -apple-system, system-ui, sans-serif; color: var(--text); background: rgba(255,255,255,.05);
+  }
+
+  /* Короткая подсказка по центру снизу (скорость и т. п.) */
+  #hud {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60;
+    background: rgba(20,22,28,.85); border: 1px solid var(--panel-border); border-radius: 20px;
+    padding: 6px 16px; font-size: 14px; pointer-events: none; opacity: 0; transition: opacity .25s;
+  }
+  #hud.show { opacity: 1; }
+
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
@@ -227,6 +244,7 @@
 
 <!-- Всплывающие уведомления -->
 <div id="toasts"></div>
+<div id="hud"></div>
 
 <!-- Кнопка сворачивания панели -->
 <button id="panelToggle" title="Свернуть / развернуть панель">›</button>
@@ -322,7 +340,17 @@
 
     <details class="section" id="secFeatures">
       <summary>Функции</summary>
-      <div class="section-body"></div>
+      <div class="section-body">
+        <label class="switch"><span>⌨️ Горячие клавиши</span><input type="checkbox" id="optHotkeys"><span class="knob"></span></label>
+        <div class="keys" id="keysHelp">
+          <div><kbd>Пробел</kbd> старт / пауза</div>
+          <div><kbd>↑</kbd> <kbd>↓</kbd> быстрее / медленнее</div>
+          <div><kbd>←</kbd> <kbd>→</kbd> чуть назад / вперёд</div>
+          <div><kbd>R</kbd> сначала</div>
+          <div><kbd>F</kbd> во весь экран</div>
+          <div><kbd>H</kbd> спрятать / показать панель</div>
+        </div>
+      </div>
     </details>
 
     <details class="section" id="secRecord">
@@ -377,6 +405,7 @@ const DEFAULTS = {
   direction: 'vertical', // 'vertical' — обычный суфлёр, 'horizontal' — бегущая строка
   mode: 'black',         // 'camera' | 'black'
   cameraId: '',          // выбранная камера ('' — по умолчанию)
+  hotkeys: true,         // горячие клавиши
   panelOpen: true,       // панель развёрнута
   sections: {},          // какие разделы панели открыты: {id: true/false}
 };
@@ -698,8 +727,9 @@ function frame(now) {
 new ResizeObserver(layoutScroll).observe(viewport);
 new ResizeObserver(layoutScroll).observe(track);
 
+const speedBinding = bindInput('speed', 'speed', { parse: Number });
 bindings.push(
-  bindInput('speed', 'speed', { parse: Number }),
+  speedBinding,
   bindRadio('direction', 'direction', onDirectionChanged),
 );
 
@@ -914,7 +944,77 @@ $$('details.section').forEach((d) => d.addEventListener('toggle', () => {
   onSettingsChanged();
 }));
 
+// ===== Короткая подсказка снизу экрана =====
+let hudTimer = 0;
+function showHud(text) {
+  const hud = $('#hud');
+  hud.textContent = text;
+  hud.classList.add('show');
+  clearTimeout(hudTimer);
+  hudTimer = setTimeout(() => hud.classList.remove('show'), 1200);
+}
+
+// ===== Спрятать / показать панель (клавиша H) =====
+function toggleUi() {
+  const hidden = document.body.classList.toggle('ui-hidden');
+  if (hidden) showHud('Панель скрыта — нажмите H, чтобы вернуть');
+}
+
+// ===== Горячие клавиши =====
+// Пишет ли пользователь текст (тогда клавиши не перехватываем)
+function isTypingTarget(el) {
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.tagName === 'INPUT') {
+    return !['range', 'checkbox', 'radio', 'button', 'color', 'submit', 'reset'].includes(el.type);
+  }
+  return false;
+}
+
+function changeSpeed(delta) {
+  S.speed = clamp(S.speed + delta, 1, 100);
+  speedBinding.sync();
+  showHud('Скорость: ' + S.speed);
+  onSettingsChanged();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!S.hotkeys) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;   // не мешаем ⌘R, ⌘F и т. п.
+  if (isTypingTarget(e.target)) return;             // печатают в поле — не мешаем
+  // event.code — физическая клавиша, поэтому R/F/H работают и в русской раскладке
+  switch (e.code) {
+    case 'Space':      if (!e.repeat) toggleRun(); break;
+    case 'ArrowUp':    changeSpeed(+2); break;
+    case 'ArrowDown':  changeSpeed(-2); break;
+    case 'ArrowLeft':  nudge(-nudgeStep()); break;
+    case 'ArrowRight': nudge(+nudgeStep()); break;
+    case 'KeyR':       if (!e.repeat) restart(); break;
+    case 'KeyF':       if (!e.repeat) toggleFullscreen(); break;
+    case 'KeyH':       if (!e.repeat) toggleUi(); break;
+    default: return;
+  }
+  // клавишу обработали: не даём ей прокрутить страницу или сдвинуть ползунок
+  e.preventDefault();
+});
+
+// После клика по кнопке или ползунку снимаем с него фокус, чтобы Пробел и стрелки
+// управляли суфлёром, а не повторно нажимали кнопку / двигали ползунок
+function blurControls() {
+  setTimeout(() => {
+    const a = document.activeElement;
+    if (a && a.matches('button, summary, input[type=range], input[type=radio], input[type=checkbox]')) a.blur();
+  }, 0);
+}
+document.addEventListener('click', blurControls);
+document.addEventListener('change', blurControls);
+
+function applyHotkeysUI() { $('#keysHelp').classList.toggle('off', !S.hotkeys); }
+bindings.push(bindCheck('optHotkeys', 'hotkeys', applyHotkeysUI));
+
 // ===== Запуск =====
+applyHotkeysUI();
 document.body.classList.toggle('panel-collapsed', !S.panelOpen);
 applySections();
 applyTextStyle();
