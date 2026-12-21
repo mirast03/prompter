@@ -250,6 +250,7 @@
           <select id="camSelect"></select>
         </div>
         <div class="notice error" id="camMsg"></div>
+        <button class="btn" id="btnFullscreen">⛶ Во весь экран</button>
       </div>
     </details>
 
@@ -833,6 +834,24 @@ $('#camSelect').addEventListener('change', (e) => switchCamera(e.target.value));
 if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
   navigator.mediaDevices.addEventListener('devicechange', refreshCameraList);
 }
+
+// ===== Полный экран =====
+// Разворачиваем всю страницу — так полный экран одинаково работает
+// и с камерой, и с чёрным фоном.
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  } else {
+    document.documentElement.requestFullscreen().catch((err) => {
+      notify('Не удалось включить полный экран: ' + err.message, 'error');
+    });
+  }
+}
+function updateFullscreenUI() {
+  $('#btnFullscreen').textContent = document.fullscreenElement ? '⛶ Выйти из полного экрана' : '⛶ Во весь экран';
+}
+$('#btnFullscreen').addEventListener('click', toggleFullscreen);
+document.addEventListener('fullscreenchange', updateFullscreenUI);
 
 modeBinding = bindRadio('mode', 'mode', applyMode);
 bindings.push(modeBinding);
