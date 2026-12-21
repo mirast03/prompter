@@ -401,6 +401,9 @@
           <input type="range" id="linePos" min="0.05" max="0.95" step="0.01">
           <span class="hint">Линию можно двигать и мышкой прямо в окне с текстом.</span>
         </div>
+        <label class="switch"><span>🎙 Текст под голос</span><input type="checkbox" id="optVoice"><span class="knob"></span></label>
+        <div class="hint" id="voiceStatus" hidden></div>
+        <div class="notice error" id="voiceMsg"></div>
         <label class="switch"><span>🪞 Отзеркалить текст</span><input type="checkbox" id="optMirror"><span class="knob"></span></label>
         <label class="switch"><span>⌨️ Горячие клавиши</span><input type="checkbox" id="optHotkeys"><span class="knob"></span></label>
         <div class="keys" id="keysHelp">
@@ -477,6 +480,7 @@ const DEFAULTS = {
   linePos: 0.35,         // высота линии чтения (доля высоты окна); отсюда же начинается текст
   mirror: false,         // отзеркалить текст
   autoRecord: false,     // запись стартует вместе с прокруткой
+  voice: false,          // текст под голос
   panelOpen: true,       // панель развёрнута
   sections: {},          // какие разделы панели открыты: {id: true/false}
 };
@@ -888,7 +892,7 @@ function frame(now) {
   const dt = Math.min((now - lastFrame) / 1000, 0.1); // не прыгать после сворачивания вкладки
   lastFrame = now;
   if (scroll.running) {
-    scroll.pos += pxPerSec() * dt;
+    scroll.pos += pxPerSec() * dt * voiceGate(dt, now);
     if (scroll.pos >= scroll.max) { scroll.pos = scroll.max; pause(); } // доехали до конца
     applyPos();
   }
@@ -1237,6 +1241,116 @@ addEventListener('beforeunload', (e) => {
   if (rec.state === 'recording') { e.preventDefault(); e.returnValue = ''; }
 });
 
+// ===== Текст под голос (Web Speech API) =====
+// Прокрутка идёт, пока человек говорит, и останавливается, когда он молчит.
+// Признак «говорю» — свежие результаты распознавания (в т. ч. промежуточные).
+// конструктор распознавания (в Chrome — webkitSpeechRecognition)
+const getSpeechRec = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+const VOICE_HOLD_MS = 1000; // столько ещё считаем, что человек говорит, после последнего слова
+const voice = { rec: null, wanted: false, lastHeard: -1e9, g: 0, restartTimer: 0, quickEnds: 0, startedAt: 0 };
+
+// Множитель скорости 0..1: плавно разгоняемся, когда говорят, и плавно тормозим в тишине
+function voiceGate(dt, now) {
+  if (!S.voice) { voice.g = 1; return 1; }
+  const target = now - voice.lastHeard < VOICE_HOLD_MS ? 1 : 0;
+  voice.g += (target - voice.g) * Math.min(1, dt * 6);
+  return voice.g;
+}
+
+function voiceError(html) {
+  $('#voiceMsg').innerHTML = html;
+}
+
+// Выключить функцию из-за ошибки (тумблер тоже выключается)
+function disableVoice(html) {
+  stopVoice();
+  voiceError(html);
+  S.voice = false;
+  voiceBinding.sync();
+  updateVoiceStatus();
+  onSettingsChanged();
+}
+
+function startVoice() {
+  const SpeechRec = getSpeechRec();
+  if (!SpeechRec) {
+    disableVoice('Этот браузер не умеет распознавать речь. Откройте файл в <b>Google Chrome</b> — там функция работает. Остальное приложение работает как обычно.');
+    return;
+  }
+  voice.wanted = true;
+  voiceError('');
+  if (voice.rec) return;
+  const r = new SpeechRec();
+  r.lang = 'ru-RU';
+  r.continuous = true;
+  r.interimResults = true;  // промежуточные результаты приходят быстрее — меньше задержка
+  r.maxAlternatives = 1;
+  const heard = () => { voice.lastHeard = performance.now(); voice.quickEnds = 0; };
+  r.onresult = heard;
+  r.onspeechstart = heard;
+  r.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      disableVoice(mediaErrorHtml({ name: 'NotAllowedError' }, 'микрофону'));
+    } else if (e.error === 'audio-capture') {
+      disableVoice('Микрофон не найден или занят другой программой. Проверьте подключение и попробуйте снова.');
+    } else if (e.error === 'network') {
+      voiceError('Нет связи с сервисом распознавания: Chrome распознаёт речь через интернет. Проверьте подключение — попробую снова автоматически.');
+    } else if (e.error === 'language-not-supported') {
+      disableVoice('Распознавание русской речи недоступно в этом браузере.');
+    }
+    // 'no-speech' и 'aborted' — обычное дело, просто перезапустимся в onend
+  };
+  // Chrome сам останавливает распознавание после паузы — перезапускаем, пока функция включена
+  r.onend = () => {
+    voice.rec = null;
+    if (!voice.wanted) return;
+    // если сессии обрываются сразу одна за другой — делаем паузу подольше
+    voice.quickEnds = performance.now() - voice.startedAt < 1000 ? voice.quickEnds + 1 : 0;
+    const delay = voice.quickEnds > 3 ? 3000 : 250;
+    clearTimeout(voice.restartTimer);
+    voice.restartTimer = setTimeout(() => { if (voice.wanted) startVoice(); }, delay);
+  };
+  voice.rec = r;
+  try {
+    voice.startedAt = performance.now();
+    r.start();
+  } catch (err) {
+    voice.rec = null;
+    voiceError('Не удалось запустить распознавание речи: ' + err.message);
+  }
+}
+
+function stopVoice() {
+  voice.wanted = false;
+  clearTimeout(voice.restartTimer);
+  if (voice.rec) {
+    voice.rec.onend = null;
+    try { voice.rec.abort(); } catch (_) {}
+    voice.rec = null;
+  }
+}
+
+function applyVoice() {
+  if (S.voice) startVoice();
+  else { stopVoice(); voiceError(''); }
+  updateVoiceStatus();
+}
+
+// Подсказка под тумблером: слушаем / говорите / тишина
+function updateVoiceStatus() {
+  const el = $('#voiceStatus');
+  el.hidden = !S.voice;
+  if (!S.voice) return;
+  const speaking = performance.now() - voice.lastHeard < VOICE_HOLD_MS;
+  el.textContent = !voice.rec ? '… подключаю микрофон'
+    : speaking ? '🗣 Слышу голос — текст едет'
+    : scroll.running ? '🤫 Тишина — текст ждёт' : '👂 Слушаю. Нажмите «Старт» и говорите';
+}
+setInterval(updateVoiceStatus, 250);
+
+const voiceBinding = bindCheck('optVoice', 'voice', applyVoice);
+bindings.push(voiceBinding);
+
 // ===== Полный экран =====
 // Разворачиваем всю страницу — так полный экран одинаково работает
 // и с камерой, и с чёрным фоном.
@@ -1357,6 +1471,7 @@ applyWinRect();
 layoutScroll();
 refreshCameraList();
 applyMode();
+applyVoice();
 requestAnimationFrame(frame);
 
 </script>
