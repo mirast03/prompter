@@ -273,6 +273,19 @@
   #recIndicator i { width: 11px; height: 11px; border-radius: 50%; background: var(--danger); animation: recPulse 1.2s ease-in-out infinite; }
   @keyframes recPulse { 50% { opacity: .3; } }
 
+  /* Список сценариев */
+  #scList { display: flex; flex-direction: column; gap: 6px; }
+  .sc-item {
+    display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 10px;
+    background: rgba(0,0,0,.25); border: 1px solid var(--panel-border); border-radius: 8px;
+  }
+  .sc-item.current { border-color: rgba(122,162,255,.55); }
+  .sc-info { flex: 1; min-width: 0; }
+  .sc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .sc-date { color: var(--muted); font-size: 11px; }
+  .sc-item input[type=text] { padding: 4px 6px; }
+  .sc-empty { color: var(--muted); font-size: 12px; text-align: center; padding: 10px 0; }
+
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
@@ -429,7 +442,14 @@
 
     <details class="section" id="secScenarios">
       <summary>Сценарии</summary>
-      <div class="section-body"></div>
+      <div class="section-body">
+        <div class="row">
+          <input type="text" id="scName" placeholder="Название сценария" maxlength="80">
+          <button class="btn primary" id="btnScSave" style="flex:none">💾 Сохранить</button>
+        </div>
+        <span class="hint">Сохраняется текст вместе со всеми настройками: шрифт, цвета, окно, прокрутка, функции.</span>
+        <div id="scList"></div>
+      </div>
     </details>
 
   </div>
@@ -1388,6 +1408,174 @@ $$('details.section').forEach((d) => d.addEventListener('toggle', () => {
   onSettingsChanged();
 }));
 
+// ===== Сценарии =====
+// Сценарий = название + текст + все настройки (кроме выбора камеры и состояния панели —
+// они относятся к компьютеру и интерфейсу, а не к сценарию).
+const SCENARIOS_KEY = 'prompter.scenarios.v1';
+const NOT_IN_SCENARIO = ['text', 'cameraId', 'panelOpen', 'sections'];
+let currentScenarioId = null; // какой сценарий загружен последним (для подсветки)
+
+function loadScenarios() {
+  try {
+    const list = JSON.parse(localStorage.getItem(SCENARIOS_KEY));
+    return Array.isArray(list) ? list.filter((s) => s && s.id && typeof s.name === 'string') : [];
+  } catch (_) { return []; }
+}
+function storeScenarios(list) {
+  try { localStorage.setItem(SCENARIOS_KEY, JSON.stringify(list)); return true; }
+  catch (_) { notify('Не удалось сохранить: хранилище браузера переполнено', 'error'); return false; }
+}
+
+function currentSettingsSnapshot() {
+  const out = {};
+  for (const k of Object.keys(DEFAULTS)) if (!NOT_IN_SCENARIO.includes(k)) out[k] = structuredClone(S[k]);
+  return out;
+}
+
+function saveScenario() {
+  const input = $('#scName');
+  let name = input.value.trim();
+  // без названия — берём начало первой строки текста
+  if (!name) name = (S.text.trim().split('\n')[0] || 'Без названия').slice(0, 40).trim();
+  const list = loadScenarios();
+  const existing = list.find((s) => s.name.toLowerCase() === name.toLowerCase());
+  if (existing && !confirm(`Сценарий «${existing.name}» уже есть. Заменить его?`)) return;
+  const sc = existing || { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
+  sc.name = name;
+  sc.text = S.text;
+  sc.settings = currentSettingsSnapshot();
+  sc.updated = Date.now();
+  if (!existing) list.push(sc);
+  if (!storeScenarios(list)) return;
+  currentScenarioId = sc.id;
+  input.value = '';
+  renderScenarios();
+  notify(`Сценарий «${name}» сохранён`);
+}
+
+// Применить настройки целиком и обновить всё на экране
+function applyAllSettings() {
+  bindings.forEach((b) => b.sync());
+  applyTextStyle();
+  renderText();
+  applyMirror();
+  applyHotkeysUI();
+  applyWinRect();
+  layoutScroll();
+  applyMode();
+  applyVoice();
+  onSettingsChanged();
+}
+
+function loadScenario(id) {
+  const sc = loadScenarios().find((s) => s.id === id);
+  if (!sc) return;
+  restart(); // новый текст — с начала и на паузе
+  Object.assign(S, sanitizeSettings(sc.settings));
+  S.text = typeof sc.text === 'string' ? sc.text : '';
+  currentScenarioId = id;
+  applyAllSettings();
+  renderScenarios();
+  notify(`Загружен сценарий «${sc.name}»`);
+}
+
+function renameScenario(id, newName) {
+  newName = newName.trim();
+  if (!newName) return false;
+  const list = loadScenarios();
+  if (list.some((s) => s.id !== id && s.name.toLowerCase() === newName.toLowerCase())) {
+    notify(`Сценарий «${newName}» уже есть — выберите другое название`, 'warn');
+    return false;
+  }
+  const sc = list.find((s) => s.id === id);
+  if (!sc) return true;
+  sc.name = newName;
+  storeScenarios(list);
+  return true;
+}
+
+function deleteScenario(id) {
+  const list = loadScenarios();
+  const sc = list.find((s) => s.id === id);
+  if (!sc || !confirm(`Удалить сценарий «${sc.name}»?`)) return;
+  storeScenarios(list.filter((s) => s.id !== id));
+  if (currentScenarioId === id) currentScenarioId = null;
+  renderScenarios();
+}
+
+// Переименование прямо в списке: Enter — сохранить, Esc — отмена
+function startRename(item, sc) {
+  const info = item.querySelector('.sc-info');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.value = sc.name;
+  input.maxLength = 80;
+  info.replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    if (save && input.value.trim() !== sc.name && !renameScenario(sc.id, input.value)) {
+      input.focus(); // имя занято — остаёмся в поле
+      return;
+    }
+    done = true;
+    renderScenarios();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+function renderScenarios() {
+  const box = $('#scList');
+  const list = loadScenarios().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  box.replaceChildren();
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className = 'sc-empty';
+    empty.textContent = 'Сохранённых сценариев пока нет';
+    box.appendChild(empty);
+    return;
+  }
+  for (const sc of list) {
+    const item = document.createElement('div');
+    item.className = 'sc-item' + (sc.id === currentScenarioId ? ' current' : '');
+    item.dataset.id = sc.id;
+    const info = document.createElement('div');
+    info.className = 'sc-info';
+    const name = document.createElement('div');
+    name.className = 'sc-name';
+    name.textContent = sc.name;
+    name.title = sc.name;
+    const date = document.createElement('div');
+    date.className = 'sc-date';
+    date.textContent = sc.updated ? new Date(sc.updated).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '';
+    info.append(name, date);
+    const mk = (text, title, cls, fn) => {
+      const b = document.createElement('button');
+      b.className = cls;
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener('click', fn);
+      return b;
+    };
+    item.append(
+      info,
+      mk('Загрузить', 'Загрузить текст и настройки', 'btn small', () => loadScenario(sc.id)),
+      mk('✏️', 'Переименовать', 'icon-btn sc-rename', () => startRename(item, sc)),
+      mk('🗑', 'Удалить', 'icon-btn sc-delete', () => deleteScenario(sc.id)),
+    );
+    box.appendChild(item);
+  }
+}
+
+$('#btnScSave').addEventListener('click', saveScenario);
+$('#scName').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveScenario(); });
+
 // ===== Короткая подсказка снизу экрана =====
 let hudTimer = 0;
 function showHud(text) {
@@ -1472,6 +1660,7 @@ layoutScroll();
 refreshCameraList();
 applyMode();
 applyVoice();
+renderScenarios();
 requestAnimationFrame(frame);
 
 </script>
