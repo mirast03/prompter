@@ -377,13 +377,55 @@ const DEFAULTS = {
   direction: 'vertical', // 'vertical' — обычный суфлёр, 'horizontal' — бегущая строка
   mode: 'black',         // 'camera' | 'black'
   cameraId: '',          // выбранная камера ('' — по умолчанию)
+  panelOpen: true,       // панель развёрнута
+  sections: {},          // какие разделы панели открыты: {id: true/false}
 };
 
 // Текущее состояние (S — «settings»)
 const S = structuredClone(DEFAULTS);
 
-// Вызывается после любого изменения настроек (здесь подключается автосохранение)
-function onSettingsChanged() {}
+// ===== Автосохранение настроек в localStorage =====
+const SETTINGS_KEY = 'prompter.settings.v1';
+
+// Взять из объекта только известные настройки правильного типа
+function sanitizeSettings(src) {
+  const out = {};
+  if (!src || typeof src !== 'object') return out;
+  for (const key of Object.keys(DEFAULTS)) {
+    if (!(key in src)) continue;
+    const def = DEFAULTS[key], val = src[key];
+    if (def === null) { // окно: {x, y, w, h} или null
+      if (val === null || (val && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(val[k])))) out[key] = val;
+    } else if (typeof def === 'object') { // вложенные объекты (разделы панели)
+      if (val && typeof val === 'object' && !Array.isArray(val)) out[key] = val;
+    } else if (typeof val === typeof def && (typeof val !== 'number' || Number.isFinite(val))) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function loadSettings() {
+  try {
+    Object.assign(S, sanitizeSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY))));
+  } catch (_) { /* повреждённые данные — остаёмся на настройках по умолчанию */ }
+}
+
+function saveSettingsNow() {
+  clearTimeout(saveTimer);
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(S)); } catch (_) { /* хранилище недоступно или переполнено */ }
+}
+
+// Вызывается после любого изменения настроек: сохраняем с небольшой задержкой,
+// чтобы не писать в хранилище на каждый пиксель движения ползунка
+let saveTimer = 0;
+function onSettingsChanged() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveSettingsNow, 250);
+}
+addEventListener('pagehide', saveSettingsNow);
+
+loadSettings();
 
 // ===== Элементы сцены =====
 const win = $('#win');
@@ -856,6 +898,25 @@ document.addEventListener('fullscreenchange', updateFullscreenUI);
 modeBinding = bindRadio('mode', 'mode', applyMode);
 bindings.push(modeBinding);
 
+// ===== Панель: сворачивание и открытые разделы =====
+function setPanelOpen(open) {
+  S.panelOpen = open;
+  document.body.classList.toggle('panel-collapsed', !open);
+  onSettingsChanged();
+}
+$('#panelToggle').addEventListener('click', () => setPanelOpen(!S.panelOpen));
+
+function applySections() {
+  $$('details.section').forEach((d) => { if (d.id in S.sections) d.open = S.sections[d.id]; });
+}
+$$('details.section').forEach((d) => d.addEventListener('toggle', () => {
+  S.sections[d.id] = d.open;
+  onSettingsChanged();
+}));
+
+// ===== Запуск =====
+document.body.classList.toggle('panel-collapsed', !S.panelOpen);
+applySections();
 applyTextStyle();
 renderText();
 applyWinRect();
@@ -864,13 +925,6 @@ refreshCameraList();
 applyMode();
 requestAnimationFrame(frame);
 
-// ===== Панель: сворачивание =====
-function setPanelOpen(open) {
-  document.body.classList.toggle('panel-collapsed', !open);
-}
-$('#panelToggle').addEventListener('click', () => {
-  setPanelOpen(document.body.classList.contains('panel-collapsed'));
-});
 </script>
 </body>
 </html>
