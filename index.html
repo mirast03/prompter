@@ -165,6 +165,23 @@
     will-change: transform;
   }
   #track.empty { color: rgba(255,255,255,.35); font-weight: 400; }
+
+  /* Рамка окна: за неё окно перетаскивается, за угол — растягивается */
+  #win { cursor: move; outline: 1px dashed transparent; outline-offset: -1px; transition: outline-color .2s; }
+  #win:hover, #win.dragging { outline-color: rgba(255,255,255,.35); }
+  #viewport { cursor: default; }
+  .win-grip {
+    position: absolute; top: 4px; left: 50%; width: 46px; height: 4px; margin-left: -23px;
+    border-radius: 2px; background: rgba(255,255,255,.25); opacity: 0; transition: opacity .2s;
+  }
+  #winResize {
+    position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; z-index: 3;
+    opacity: 0; transition: opacity .2s;
+    background: linear-gradient(135deg, transparent 0 55%, rgba(255,255,255,.6) 55% 62%, transparent 62% 72%, rgba(255,255,255,.6) 72% 79%, transparent 79%);
+    border-bottom-right-radius: 14px;
+  }
+  #win:hover .win-grip, #win:hover #winResize, #win.dragging .win-grip, #win.dragging #winResize { opacity: 1; }
+  body.dragging-win, body.dragging-win * { user-select: none !important; }
 </style>
 </head>
 <body>
@@ -175,6 +192,8 @@
     <div id="viewport">
       <div id="track"></div>
     </div>
+    <div class="win-grip"></div>
+    <div id="winResize" title="Потяните, чтобы изменить размер"></div>
   </div>
 </div>
 
@@ -228,6 +247,11 @@
             <label><input type="radio" name="align" value="left"><span>Слева</span></label>
             <label><input type="radio" name="align" value="center"><span>По центру</span></label>
           </div>
+        </div>
+        <div class="field">
+          <span class="label">Окно с текстом</span>
+          <button class="btn" id="btnToCamera">📷 Поставить у камеры</button>
+          <span class="hint">Окно двигается мышкой за рамку, размер меняется за правый нижний угол.</span>
         </div>
       </div>
     </details>
@@ -289,6 +313,7 @@ const DEFAULTS = {
   plateOpacity: 40,      // прозрачность подложки, %: 0 — сплошная, 100 — невидимая
   lineHeight: 1.4,
   align: 'left',         // 'left' | 'center'
+  win: null,             // {x, y, w, h} окна с текстом; null — поставить у камеры
 };
 
 // Текущее состояние (S — «settings»)
@@ -373,8 +398,94 @@ bindings.push(
   bindRadio('align', 'align', applyTextStyle),
 );
 
+// ===== Окно с текстом: положение и размер =====
+const WIN_MIN_W = 220, WIN_MIN_H = 110;
+
+// Вызывается, когда меняется размер области текста (здесь пересчитывается прокрутка)
+function onViewportResized() {}
+
+// Прямоугольник «под камерой»: по центру верхнего края экрана.
+// Камера MacBook — в центре верхней рамки экрана, поэтому считаем центр
+// именно экрана, а не окна браузера (окно Chrome может быть сдвинуто).
+function cameraRect() {
+  const w = clamp(Math.round(innerWidth * 0.55), WIN_MIN_W, 900);
+  const h = clamp(Math.round(innerHeight * 0.32), WIN_MIN_H, 420);
+  let camX = innerWidth / 2;
+  // (данные экрана используем, только если они правдоподобны: окно не шире экрана)
+  if (screen && screen.width && outerWidth <= screen.width + 1) {
+    const screenLeft = screen.availLeft || 0;
+    const chromeSide = Math.max(0, (outerWidth - innerWidth) / 2);
+    const fromScreen = screenLeft + screen.width / 2 - window.screenX - chromeSide;
+    // если расчёт дал что-то разумное — используем его
+    if (fromScreen > 0 && fromScreen < innerWidth) camX = fromScreen;
+  }
+  return { x: Math.round(camX - w / 2), y: 6, w, h };
+}
+
+// Вписать прямоугольник в границы окна браузера
+function fitRect(r) {
+  const w = clamp(r.w, WIN_MIN_W, innerWidth);
+  const h = clamp(r.h, WIN_MIN_H, innerHeight);
+  return { w, h, x: clamp(r.x, 0, innerWidth - w), y: clamp(r.y, 0, innerHeight - h) };
+}
+
+let winRect = null; // фактический прямоугольник на экране
+function applyWinRect() {
+  winRect = fitRect(S.win || cameraRect());
+  win.style.left = winRect.x + 'px';
+  win.style.top = winRect.y + 'px';
+  win.style.width = winRect.w + 'px';
+  win.style.height = winRect.h + 'px';
+  onViewportResized();
+}
+
+function placeAtCamera() {
+  S.win = cameraRect();
+  applyWinRect();
+  onSettingsChanged();
+}
+$('#btnToCamera').addEventListener('click', placeAtCamera);
+
+// Перетаскивание за рамку и изменение размера за угол (Pointer Events)
+(function setupWinDrag() {
+  let drag = null; // {mode: 'move'|'resize', sx, sy, r}
+  win.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const isResize = e.target.id === 'winResize';
+    // двигать можно только за рамку (сам #win или полоска-ручка), не за текст
+    const isFrame = e.target === win || e.target.classList.contains('win-grip');
+    if (!isResize && !isFrame) return;
+    e.preventDefault();
+    drag = { mode: isResize ? 'resize' : 'move', sx: e.clientX, sy: e.clientY, r: { ...winRect } };
+    try { win.setPointerCapture(e.pointerId); } catch (_) { /* указатель уже отпущен */ }
+    win.classList.add('dragging');
+    document.body.classList.add('dragging-win');
+  });
+  win.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    const r = { ...drag.r };
+    if (drag.mode === 'move') { r.x += dx; r.y += dy; }
+    else { r.w += dx; r.h += dy; r.w = Math.min(r.w, innerWidth - r.x); r.h = Math.min(r.h, innerHeight - r.y); }
+    S.win = fitRect(r);
+    applyWinRect();
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    win.classList.remove('dragging');
+    document.body.classList.remove('dragging-win');
+    onSettingsChanged();
+  };
+  win.addEventListener('pointerup', end);
+  win.addEventListener('pointercancel', end);
+})();
+
+addEventListener('resize', applyWinRect);
+
 applyTextStyle();
 renderText();
+applyWinRect();
 
 // ===== Панель: сворачивание =====
 function setPanelOpen(open) {
