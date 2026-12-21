@@ -1085,7 +1085,10 @@ async function applyMode() {
 // Список камер: показываем выбор, только если камер несколько
 async function refreshCameraList() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
-  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  let devices;
+  try {
+    devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  } catch (_) { return; } // список камер недоступен — просто не показываем выбор
   const sel = $('#camSelect');
   sel.innerHTML = '';
   devices.forEach((d, i) => {
@@ -1274,7 +1277,7 @@ addEventListener('beforeunload', (e) => {
 // конструктор распознавания (в Chrome — webkitSpeechRecognition)
 const getSpeechRec = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 const VOICE_HOLD_MS = 1000; // столько ещё считаем, что человек говорит, после последнего слова
-const voice = { rec: null, wanted: false, lastHeard: -1e9, g: 0, restartTimer: 0, quickEnds: 0, startedAt: 0 };
+const voice = { rec: null, wanted: false, everStarted: false, lastHeard: -1e9, g: 0, restartTimer: 0, quickEnds: 0, startedAt: 0 };
 
 // Множитель скорости 0..1: плавно разгоняемся, когда говорят, и плавно тормозим в тишине
 function voiceGate(dt, now) {
@@ -1313,6 +1316,7 @@ function startVoice() {
   r.interimResults = true;  // промежуточные результаты приходят быстрее — меньше задержка
   r.maxAlternatives = 1;
   const heard = () => { voice.lastHeard = performance.now(); voice.quickEnds = 0; };
+  r.onstart = () => { voice.everStarted = true; };
   r.onresult = heard;
   r.onspeechstart = heard;
   r.onerror = (e) => {
@@ -1349,6 +1353,7 @@ function startVoice() {
 
 function stopVoice() {
   voice.wanted = false;
+  voice.everStarted = false;
   clearTimeout(voice.restartTimer);
   if (voice.rec) {
     voice.rec.onend = null;
@@ -1369,7 +1374,8 @@ function updateVoiceStatus() {
   el.hidden = !S.voice;
   if (!S.voice) return;
   const speaking = performance.now() - voice.lastHeard < VOICE_HOLD_MS;
-  el.textContent = !voice.rec ? '… подключаю микрофон'
+  // (между штатными перезапусками распознавания voice.rec ненадолго пуст — это не «подключение»)
+  el.textContent = !voice.rec && !voice.everStarted ? '… подключаю микрофон'
     : speaking ? '🗣 Слышу голос — текст едет'
     : scroll.running ? '🤫 Тишина — текст ждёт' : '👂 Слушаю. Нажмите «Старт» и говорите';
 }
