@@ -1186,6 +1186,45 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
   navigator.mediaDevices.addEventListener('devicechange', refreshCameraList);
 }
 
+// ===== Микрофон (один на всё) =====
+// Голосу и записи нужен микрофон. Открываем его один раз и отдаём обоим —
+// так браузер спрашивает разрешение один раз, а не на каждую функцию.
+const micUsers = new Set();
+let micStream = null;
+let micOpening = null;
+
+async function acquireMic(user) {
+  micUsers.add(user);
+  if (micStream && micStream.active) return micStream;
+  if (!micOpening) {
+    micOpening = (async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw Object.assign(new Error('mediaDevices недоступны'), { name: 'NoMediaDevices' });
+      }
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      });
+      return micStream;
+    })().finally(() => { micOpening = null; });
+  }
+  try {
+    const stream = await micOpening;
+    if (micUsers.size === 0) stopMic(); // пока открывали, микрофон стал не нужен
+    return stream;
+  } catch (err) {
+    micUsers.delete(user);
+    throw err;
+  }
+}
+function stopMic() {
+  if (micStream) micStream.getTracks().forEach((t) => t.stop());
+  micStream = null;
+}
+function releaseMic(user) {
+  micUsers.delete(user);
+  if (micUsers.size === 0 && !micOpening) stopMic();
+}
+
 // ===== Запись видео (MediaRecorder) =====
 // В запись идут только видео с камеры и звук с микрофона — текст суфлёра
 // нарисован поверх страницы и в поток не попадает.
@@ -1219,9 +1258,7 @@ async function prepareRecording() {
     catch (err) { throw { kind: 'camera', err }; }
     // микрофон: если недоступен — пишем без звука и честно об этом говорим
     try {
-      rec.mic = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
+      rec.mic = await acquireMic('record');
     } catch (err) {
       rec.mic = null;
       $('#recMsg').innerHTML = mediaErrorHtml(err, 'микрофону') + '<br><b>Видео пишется без звука.</b>';
@@ -1293,8 +1330,8 @@ function finishRecording() {
 
 // Освободить микрофон и камеру (камера останется, если она нужна для фона)
 function cleanupRecording() {
-  if (rec.mic) rec.mic.getTracks().forEach((t) => t.stop());
   rec.mic = null;
+  releaseMic('record');
   rec.recorder = null;
   rec.chunks = [];
   rec.state = 'idle';
@@ -1413,10 +1450,8 @@ async function startMicVad() {
   if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
   voice.micOpening = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
-    });
-    if (!voice.wanted) { stream.getTracks().forEach((t) => t.stop()); return; }
+    const stream = await acquireMic('voice');
+    if (!voice.wanted) { releaseMic('voice'); return; }
     const ctx = new AC();
     const src = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
@@ -1443,7 +1478,7 @@ function stopMicVad() {
   voice.mic = null;
   if (!m) return;
   clearInterval(m.timer);
-  m.stream.getTracks().forEach((t) => t.stop());
+  releaseMic('voice');
   m.ctx.close().catch(() => {});
   voice.level = -100;
   updateVoiceMeter();
