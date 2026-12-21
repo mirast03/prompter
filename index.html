@@ -499,7 +499,7 @@ const DEFAULTS = {
   mode: 'black',         // 'camera' | 'black'
   cameraId: '',          // выбранная камера ('' — по умолчанию)
   hotkeys: true,         // горячие клавиши
-  countdown: false,      // отсчёт 3-2-1 перед стартом
+  countdown: true,       // отсчёт 3-2-1 перед стартом (по умолчанию включён)
   readLine: false,       // линия чтения
   linePos: 0.35,         // высота линии чтения (доля высоты окна); отсюда же начинается текст
   mirror: false,         // отзеркалить текст
@@ -507,6 +507,7 @@ const DEFAULTS = {
   voice: false,          // текст под голос
   panelOpen: true,       // панель развёрнута
   sections: {},          // какие разделы панели открыты: {id: true/false}
+  v: 2,                  // версия формата настроек (для миграций)
 };
 
 // Текущее состояние (S — «settings»)
@@ -533,9 +534,19 @@ function sanitizeSettings(src) {
   return out;
 }
 
+// Перенос старых сохранённых настроек на новые значения по умолчанию
+function migrateSettings(saved) {
+  if (!saved || typeof saved !== 'object') return saved;
+  if (!(saved.v >= 2)) {
+    saved.countdown = true; // v2: отсчёт 3-2-1 теперь включён по умолчанию
+    saved.v = 2;
+  }
+  return saved;
+}
+
 function loadSettings() {
   try {
-    Object.assign(S, sanitizeSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY))));
+    Object.assign(S, sanitizeSettings(migrateSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY)))));
   } catch (_) { /* повреждённые данные — остаёмся на настройках по умолчанию */ }
 }
 
@@ -1425,7 +1436,7 @@ $$('details.section').forEach((d) => d.addEventListener('toggle', () => {
 // Сценарий = название + текст + все настройки (кроме выбора камеры и состояния панели —
 // они относятся к компьютеру и интерфейсу, а не к сценарию).
 const SCENARIOS_KEY = 'prompter.scenarios.v1';
-const NOT_IN_SCENARIO = ['text', 'cameraId', 'panelOpen', 'sections'];
+const NOT_IN_SCENARIO = ['text', 'cameraId', 'panelOpen', 'sections', 'v'];
 let currentScenarioId = null; // какой сценарий загружен последним (для подсветки)
 
 function loadScenarios() {
