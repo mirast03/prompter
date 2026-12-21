@@ -453,7 +453,7 @@
         <button class="btn danger" id="btnRecord">⏺ Записать</button>
         <label class="switch"><span>Запись стартует вместе с прокруткой</span><input type="checkbox" id="optAutoRecord"><span class="knob"></span></label>
         <div class="notice error" id="recMsg"></div>
-        <span class="hint">В запись попадают только камера и микрофон — текста суфлёра в видео нет. После «Стоп» файл .webm сразу скачивается.</span>
+        <span class="hint">В запись попадают только камера и микрофон — текста суфлёра в видео нет. После «Стоп» видеофайл сразу скачивается (.webm в Chrome, .mp4 в Safari).</span>
       </div>
     </details>
 
@@ -1171,8 +1171,10 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
 const rec = { state: 'idle', recorder: null, mic: null, chunks: [], mime: '', t0: 0 };
 
 function pickMime() {
-  const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-  return types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  // Chrome пишет .webm, Safari — .mp4
+  const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm',
+    'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4'];
+  return types.find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
 }
 
 function showRecError(err) {
@@ -1248,9 +1250,12 @@ function stopRecording() {
 // Запись остановлена: собираем файл и сразу скачиваем
 function finishRecording() {
   if (rec.chunks.length) {
-    const blob = new Blob(rec.chunks, { type: rec.mime || 'video/webm' });
+    // формат берём у самой записи: браузер мог выбрать его сам
+    const type = rec.mime || (rec.chunks[0] && rec.chunks[0].type) || 'video/webm';
+    const blob = new Blob(rec.chunks, { type });
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
     const d = new Date(), p = (n) => String(n).padStart(2, '0');
-    const name = `Запись-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.webm`;
+    const name = `Запись-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1530,6 +1535,13 @@ bindings.push(voiceBinding, bindInput('voiceSens', 'voiceSens', { parse: Number,
 // Разворачиваем всю страницу — так полный экран одинаково работает
 // и с камерой, и с чёрным фоном.
 function toggleFullscreen() {
+  const el = document.documentElement;
+  // старые версии Safari знают только webkit-варианты
+  if (!el.requestFullscreen && el.webkitRequestFullscreen) {
+    if (document.webkitFullscreenElement) document.webkitExitFullscreen();
+    else el.webkitRequestFullscreen();
+    return;
+  }
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
   } else {
@@ -1539,10 +1551,11 @@ function toggleFullscreen() {
   }
 }
 function updateFullscreenUI() {
-  $('#btnFullscreen').textContent = document.fullscreenElement ? '⛶ Выйти из полного экрана' : '⛶ Во весь экран';
+  $('#btnFullscreen').textContent = (document.fullscreenElement || document.webkitFullscreenElement) ? '⛶ Выйти из полного экрана' : '⛶ Во весь экран';
 }
 $('#btnFullscreen').addEventListener('click', toggleFullscreen);
 document.addEventListener('fullscreenchange', updateFullscreenUI);
+document.addEventListener('webkitfullscreenchange', updateFullscreenUI);
 
 modeBinding = bindRadio('mode', 'mode', applyMode);
 bindings.push(modeBinding);
