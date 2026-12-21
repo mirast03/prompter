@@ -183,6 +183,9 @@
       rgba(0,0,0,.3) calc(var(--bt) - 12px), #000 var(--bt), #000 var(--bb), rgba(0,0,0,.3) calc(var(--bb) + 12px));
   }
 
+  /* Отзеркаливание текста по горизонтали (суфлёр со стеклом) */
+  #win.mirrored #viewport { transform: scaleX(-1); }
+
   /* Бегущая строка: весь текст в одну линию */
   #track.ticker { right: auto; width: max-content; white-space: pre; padding-top: 0; padding-bottom: 0; }
 
@@ -387,6 +390,7 @@
           <input type="range" id="linePos" min="0.05" max="0.95" step="0.01">
           <span class="hint">Линию можно двигать и мышкой прямо в окне с текстом.</span>
         </div>
+        <label class="switch"><span>🪞 Отзеркалить текст</span><input type="checkbox" id="optMirror"><span class="knob"></span></label>
         <label class="switch"><span>⌨️ Горячие клавиши</span><input type="checkbox" id="optHotkeys"><span class="knob"></span></label>
         <div class="keys" id="keysHelp">
           <div><kbd>Пробел</kbd> старт / пауза</div>
@@ -455,6 +459,7 @@ const DEFAULTS = {
   countdown: false,      // отсчёт 3-2-1 перед стартом
   readLine: false,       // линия чтения
   linePos: 0.35,         // высота линии чтения (доля высоты окна); отсюда же начинается текст
+  mirror: false,         // отзеркалить текст
   panelOpen: true,       // панель развёрнута
   sections: {},          // какие разделы панели открыты: {id: true/false}
 };
@@ -857,6 +862,10 @@ const linePosBinding = bindInput('linePos', 'linePos', {
   parse: Number, format: (v) => Math.round(v * 100) + '%', onChange: layoutScroll,
 });
 bindings.push(linePosBinding, bindCheck('optReadLine', 'readLine', layoutScroll));
+
+// ===== Отзеркаливание текста =====
+function applyMirror() { win.classList.toggle('mirrored', S.mirror); }
+bindings.push(bindCheck('optMirror', 'mirror', applyMirror));
 bindings.push(
   speedBinding,
   bindRadio('direction', 'direction', onDirectionChanged),
@@ -1149,6 +1158,7 @@ bindings.push(
 applyHotkeysUI();
 document.body.classList.toggle('panel-collapsed', !S.panelOpen);
 applySections();
+applyMirror();
 applyTextStyle();
 renderText();
 applyWinRect();
