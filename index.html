@@ -185,6 +185,27 @@
   #win:hover .win-grip, #win:hover #winResize, #win.dragging .win-grip, #win.dragging #winResize { opacity: 1; }
   body.dragging-win, body.dragging-win * { user-select: none !important; }
 
+  /* Видео с камеры: на весь экран, отзеркалено как в зеркале */
+  #camVideo {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; transform: scaleX(-1); display: none;
+  }
+  body.cam-visible #camVideo { display: block; }
+
+  /* Всплывающие уведомления */
+  #toasts {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 100;
+    display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
+  }
+  .toast {
+    background: rgba(24,26,32,.96); border: 1px solid var(--panel-border); border-radius: 10px;
+    padding: 9px 14px; max-width: 520px; box-shadow: 0 8px 30px rgba(0,0,0,.4);
+    animation: toastIn .2s ease;
+  }
+  .toast.error { border-color: rgba(255,77,94,.6); }
+  .toast.warn { border-color: rgba(255,179,71,.6); }
+  @keyframes toastIn { from { opacity: 0; transform: translateY(-6px); } }
+
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
@@ -194,6 +215,7 @@
 
 <!-- Сцена: фон (камера или чёрный экран) и окно с текстом -->
 <div id="stage">
+  <video id="camVideo" autoplay muted playsinline></video>
   <div id="win">
     <div id="viewport">
       <div id="track"></div>
@@ -202,6 +224,9 @@
     <div id="winResize" title="Потяните, чтобы изменить размер"></div>
   </div>
 </div>
+
+<!-- Всплывающие уведомления -->
+<div id="toasts"></div>
 
 <!-- Кнопка сворачивания панели -->
 <button id="panelToggle" title="Свернуть / развернуть панель">›</button>
@@ -215,7 +240,17 @@
 
     <details class="section" id="secMode" open>
       <summary>Режим</summary>
-      <div class="section-body"></div>
+      <div class="section-body">
+        <div class="seg">
+          <label><input type="radio" name="mode" value="camera"><span>📷 Камера</span></label>
+          <label><input type="radio" name="mode" value="black"><span>⬛ Чёрный экран</span></label>
+        </div>
+        <div class="field" id="camField" hidden>
+          <label for="camSelect">Какая камера</label>
+          <select id="camSelect"></select>
+        </div>
+        <div class="notice error" id="camMsg"></div>
+      </div>
     </details>
 
     <details class="section" id="secText" open>
@@ -339,6 +374,8 @@ const DEFAULTS = {
   win: null,             // {x, y, w, h} окна с текстом; null — поставить у камеры
   speed: 30,             // 1..100
   direction: 'vertical', // 'vertical' — обычный суфлёр, 'horizontal' — бегущая строка
+  mode: 'black',         // 'camera' | 'black'
+  cameraId: '',          // выбранная камера ('' — по умолчанию)
 };
 
 // Текущее состояние (S — «settings»)
@@ -623,10 +660,189 @@ bindings.push(
   bindRadio('direction', 'direction', onDirectionChanged),
 );
 
+// ===== Всплывающие уведомления =====
+function notify(text, type = 'info', ms = 3500) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = text;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), ms);
+}
+
+// ===== Понятные сообщения об ошибках доступа к камере/микрофону =====
+// what: 'камере' | 'микрофону' | 'камере и микрофону'
+function mediaErrorHtml(err, what) {
+  const name = err && err.name;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return `Браузер не даёт доступ к ${what}. Откройте файл в Google Chrome.`;
+  }
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+    return `<b>Доступ к ${what} запрещён.</b> Как разрешить в Chrome:
+      <ol>
+        <li>Нажмите на значок слева от адреса в адресной строке (настройки сайта / 🔒) или на перечёркнутую камеру справа.</li>
+        <li>Для «Камера» и «Микрофон» выберите «Разрешить».</li>
+        <li>Перезагрузите страницу (⌘R) и снова выберите режим.</li>
+      </ol>
+      Если в Chrome всё разрешено: меню  → Системные настройки → Конфиденциальность и безопасность → Камера (и Микрофон) → включите Google Chrome и перезапустите его.`;
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+    return `Устройство не найдено: не удалось подключиться к ${what}. Проверьте, что оно подключено.`;
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return `Не удалось включить доступ к ${what}: устройство занято другой программой (Zoom, FaceTime, Photo Booth и т. п.). Закройте её и попробуйте снова.`;
+  }
+  return `Не удалось получить доступ к ${what}: ${err && err.message ? err.message : err}`;
+}
+
+// ===== Камера =====
+// Камерой могут пользоваться «показ фона» ('view') и «запись» ('record').
+// Камера включена, пока она нужна хотя бы одному из них.
+const camVideo = $('#camVideo');
+const camUsers = new Set();
+let camStream = null;
+let camOpening = null; // промис открытия камеры, чтобы не открывать её дважды
+
+function camConstraints() {
+  const video = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  if (S.cameraId) video.deviceId = { exact: S.cameraId };
+  return { video, audio: false };
+}
+
+async function openCamera() {
+  try {
+    return await navigator.mediaDevices.getUserMedia(camConstraints());
+  } catch (err) {
+    // выбранной камеры больше нет — пробуем камеру по умолчанию
+    if (S.cameraId && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
+      S.cameraId = '';
+      return await navigator.mediaDevices.getUserMedia(camConstraints());
+    }
+    throw err;
+  }
+}
+
+function stopCamera() {
+  if (camStream) camStream.getTracks().forEach((t) => t.stop());
+  camStream = null;
+  camVideo.srcObject = null;
+  updateBackground();
+}
+
+// Взять камеру для user. Возвращает MediaStream или бросает ошибку.
+async function acquireCamera(user) {
+  camUsers.add(user);
+  if (camStream && camStream.active) return camStream;
+  if (!camOpening) {
+    camOpening = (async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw Object.assign(new Error('mediaDevices недоступны'), { name: 'NoMediaDevices' });
+      }
+      const stream = await openCamera();
+      camStream = stream;
+      camVideo.srcObject = stream;
+      // камеру отключили физически — показываем сообщение
+      stream.getVideoTracks().forEach((t) => t.addEventListener('ended', () => {
+        if (camStream === stream) { stopCamera(); notify('Камера отключилась', 'warn'); }
+      }));
+      refreshCameraList();
+      return stream;
+    })().finally(() => { camOpening = null; });
+  }
+  try {
+    const stream = await camOpening;
+    // пока камера открывалась, она могла стать никому не нужна
+    if (camUsers.size === 0) stopCamera();
+    updateBackground();
+    return stream;
+  } catch (err) {
+    camUsers.delete(user);
+    throw err;
+  }
+}
+
+function releaseCamera(user) {
+  camUsers.delete(user);
+  if (camUsers.size === 0 && !camOpening) stopCamera();
+  updateBackground();
+}
+
+// Видео на фоне показываем только в режиме «Камера»
+function updateBackground() {
+  document.body.classList.toggle('cam-visible', S.mode === 'camera' && !!camStream);
+}
+
+function showCamError(html) {
+  $('#camMsg').innerHTML = html || '';
+}
+
+let modeBinding;
+async function applyMode() {
+  updateBackground();
+  if (S.mode !== 'camera') {
+    releaseCamera('view');
+    showCamError('');
+    return;
+  }
+  try {
+    await acquireCamera('view');
+    if (S.mode !== 'camera') releaseCamera('view'); // пока ждали разрешения, режим сменили
+    showCamError('');
+  } catch (err) {
+    // нет доступа — показываем, как разрешить, и возвращаемся к чёрному экрану
+    showCamError(mediaErrorHtml(err, 'камере'));
+    notify('Нет доступа к камере — включён «Чёрный экран»', 'error', 5000);
+    S.mode = 'black';
+    modeBinding.sync();
+    updateBackground();
+    onSettingsChanged();
+  }
+}
+
+// Список камер: показываем выбор, только если камер несколько
+async function refreshCameraList() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  const sel = $('#camSelect');
+  sel.innerHTML = '';
+  devices.forEach((d, i) => {
+    const opt = document.createElement('option');
+    opt.value = d.deviceId;
+    opt.textContent = d.label || `Камера ${i + 1}`;
+    sel.appendChild(opt);
+  });
+  // текущая камера — та, что реально работает, иначе сохранённая
+  const activeId = camStream && camStream.getVideoTracks()[0]?.getSettings().deviceId;
+  sel.value = activeId || S.cameraId || (devices[0] && devices[0].deviceId) || '';
+  $('#camField').hidden = devices.length < 2;
+}
+
+// Переключение камеры: перезапускаем поток, если камера сейчас включена
+async function switchCamera(id) {
+  S.cameraId = id;
+  onSettingsChanged();
+  if (!camStream) return;
+  const users = [...camUsers];
+  stopCamera();
+  try {
+    for (const u of users) await acquireCamera(u);
+  } catch (err) {
+    showCamError(mediaErrorHtml(err, 'камере'));
+  }
+}
+$('#camSelect').addEventListener('change', (e) => switchCamera(e.target.value));
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener('devicechange', refreshCameraList);
+}
+
+modeBinding = bindRadio('mode', 'mode', applyMode);
+bindings.push(modeBinding);
+
 applyTextStyle();
 renderText();
 applyWinRect();
 layoutScroll();
+refreshCameraList();
+applyMode();
 requestAnimationFrame(frame);
 
 // ===== Панель: сворачивание =====
