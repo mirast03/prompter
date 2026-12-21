@@ -182,6 +182,10 @@
   }
   #win:hover .win-grip, #win:hover #winResize, #win.dragging .win-grip, #win.dragging #winResize { opacity: 1; }
   body.dragging-win, body.dragging-win * { user-select: none !important; }
+
+  /* Полоска прогресса прокрутки */
+  .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
+  #progressBar { height: 100%; width: 0; background: var(--accent); }
 </style>
 </head>
 <body>
@@ -258,7 +262,17 @@
 
     <details class="section" id="secScroll" open>
       <summary>Прокрутка</summary>
-      <div class="section-body"></div>
+      <div class="section-body">
+        <div class="field">
+          <label for="speed">Скорость <output id="speedOut"></output></label>
+          <input type="range" id="speed" min="1" max="100" step="1">
+        </div>
+        <div class="row">
+          <button class="btn primary" id="btnPlay">▶ Старт</button>
+          <button class="btn" id="btnRestart">⏮ Сначала</button>
+        </div>
+        <div class="progress"><div id="progressBar"></div></div>
+      </div>
     </details>
 
     <details class="section" id="secFeatures">
@@ -314,6 +328,7 @@ const DEFAULTS = {
   lineHeight: 1.4,
   align: 'left',         // 'left' | 'center'
   win: null,             // {x, y, w, h} окна с текстом; null — поставить у камеры
+  speed: 30,             // 1..100
 };
 
 // Текущее состояние (S — «settings»)
@@ -401,9 +416,6 @@ bindings.push(
 // ===== Окно с текстом: положение и размер =====
 const WIN_MIN_W = 220, WIN_MIN_H = 110;
 
-// Вызывается, когда меняется размер области текста (здесь пересчитывается прокрутка)
-function onViewportResized() {}
-
 // Прямоугольник «под камерой»: по центру верхнего края экрана.
 // Камера MacBook — в центре верхней рамки экрана, поэтому считаем центр
 // именно экрана, а не окна браузера (окно Chrome может быть сдвинуто).
@@ -436,7 +448,6 @@ function applyWinRect() {
   win.style.top = winRect.y + 'px';
   win.style.width = winRect.w + 'px';
   win.style.height = winRect.h + 'px';
-  onViewportResized();
 }
 
 function placeAtCamera() {
@@ -483,9 +494,95 @@ $('#btnToCamera').addEventListener('click', placeAtCamera);
 
 addEventListener('resize', applyWinRect);
 
+// ===== Прокрутка =====
+// pos — насколько текст уехал (px), max — где текст кончается.
+const scroll = { pos: 0, max: 0, running: false };
+
+// Где в окне стоит «точка чтения» (доля высоты): отсюда текст начинается
+function readPos() { return 0.35; }
+
+// Высота одной строки в px
+function lineHeightPx() { return S.fontSize * S.lineHeight; }
+
+// Скорость в px/сек. Привязана к высоте строки, чтобы при смене шрифта
+// темп чтения (строк в секунду) не менялся: 30 ≈ одна строка в секунду.
+function pxPerSec() { return lineHeightPx() * S.speed / 30; }
+
+// Пересчитать отступы и границы прокрутки (после смены текста, шрифта, размера окна)
+function layoutScroll() {
+  const ratio = scroll.max > 0 ? scroll.pos / scroll.max : 0;
+  const vh = viewport.clientHeight;
+  // отступ сверху — чтобы первая строка стояла на точке чтения,
+  // снизу — чтобы последняя строка могла до неё доехать
+  track.style.paddingTop = Math.round(vh * readPos()) + 'px';
+  track.style.paddingBottom = Math.round(vh * (1 - readPos())) + 'px';
+  scroll.max = Math.max(0, track.offsetHeight - vh);
+  scroll.pos = clamp(ratio * scroll.max, 0, scroll.max);
+  applyPos();
+}
+
+function applyPos() {
+  track.style.transform = `translate3d(0, ${-scroll.pos}px, 0)`;
+  $('#progressBar').style.width = (scroll.max ? (scroll.pos / scroll.max) * 100 : 0) + '%';
+}
+
+// Сдвинуть текст на delta px (стрелки ←/→)
+function nudge(delta) {
+  scroll.pos = clamp(scroll.pos + delta, 0, scroll.max);
+  applyPos();
+}
+
+const btnPlay = $('#btnPlay');
+function updateRunUI() {
+  btnPlay.textContent = scroll.running ? '⏸ Пауза' : '▶ Старт';
+}
+
+// Запустить прокрутку (если текст уже в конце — начать сначала)
+function requestStart() {
+  if (scroll.max > 0 && scroll.pos >= scroll.max - 0.5) scroll.pos = 0;
+  scroll.running = true;
+  updateRunUI();
+}
+function pause() {
+  scroll.running = false;
+  updateRunUI();
+}
+function toggleRun() { scroll.running ? pause() : requestStart(); }
+// «Сначала»: вернуть текст в начало и остановить
+function restart() {
+  pause();
+  scroll.pos = 0;
+  applyPos();
+}
+
+btnPlay.addEventListener('click', toggleRun);
+$('#btnRestart').addEventListener('click', restart);
+
+// Главный цикл анимации. Сдвиг считается от реально прошедшего времени (dt),
+// поэтому скорость одинакова на 60, 120 Гц и при подтормаживаниях.
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.1); // не прыгать после сворачивания вкладки
+  lastFrame = now;
+  if (scroll.running) {
+    scroll.pos += pxPerSec() * dt;
+    if (scroll.pos >= scroll.max) { scroll.pos = scroll.max; pause(); } // доехали до конца
+    applyPos();
+  }
+  requestAnimationFrame(frame);
+}
+
+// Пересчитываем прокрутку при любом изменении размеров окна или текста
+new ResizeObserver(layoutScroll).observe(viewport);
+new ResizeObserver(layoutScroll).observe(track);
+
+bindings.push(bindInput('speed', 'speed', { parse: Number }));
+
 applyTextStyle();
 renderText();
 applyWinRect();
+layoutScroll();
+requestAnimationFrame(frame);
 
 // ===== Панель: сворачивание =====
 function setPanelOpen(open) {
