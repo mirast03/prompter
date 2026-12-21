@@ -181,7 +181,8 @@
     padding: 0 3%;
     font-size: var(--fs, 56px); line-height: var(--lh, 1.4);
     color: var(--tc, #fff); text-align: var(--ta, left);
-    font-weight: 600; white-space: pre-wrap; overflow-wrap: break-word;
+    font-family: var(--ff, inherit); font-weight: var(--fw, 600);
+    white-space: pre-wrap; overflow-wrap: break-word;
     will-change: transform;
   }
   #track.empty { color: rgba(255,255,255,.35); font-weight: 400; }
@@ -328,13 +329,47 @@
   }
   .mark.part { background: rgba(255,179,71,.16); color: #ffd59a; border-color: rgba(255,179,71,.45); }
   #track.ticker .mark { margin: 0 .5em; }
-  code { font: 12px ui-monospace, Menlo, monospace; background: rgba(255,255,255,.08); padding: 0 4px; border-radius: 4px; }
+  code { white-space: nowrap; font: 12px ui-monospace, Menlo, monospace; background: rgba(255,255,255,.08); padding: 0 4px; border-radius: 4px; }
   .parts { display: flex; flex-wrap: wrap; gap: 6px; }
   .parts .btn.current { border-color: var(--accent); color: var(--accent); }
 
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
+
+  /* ===== Светлая тема панели (сцена с текстом остаётся тёмной) ===== */
+  body.theme-light {
+    --panel-bg: rgba(246,247,250,.96);
+    --panel-border: rgba(0,0,0,.10);
+    --card: rgba(0,0,0,.025);
+    --text: #1b1e27;
+    --muted: #6a6f7e;
+    --accent: #3d6df2;
+    --accent-dim: rgba(61,109,242,.12);
+  }
+  body.theme-light #panel, body.theme-light #panelToggle, body.theme-light #mobileBar,
+  body.theme-light .toast, body.theme-light #hud { color: var(--text); }
+  body.theme-light .toast, body.theme-light #hud, body.theme-light #mobileBar { background: rgba(246,247,250,.96); }
+  body.theme-light details.section > summary { color: #3a3f4d; }
+  body.theme-light .btn { background: rgba(0,0,0,.045); }
+  body.theme-light .btn:hover { background: rgba(0,0,0,.08); }
+  body.theme-light .btn.primary, body.theme-light #mobileBar #mbPlay { background: var(--accent); color: #fff; }
+  body.theme-light .btn.danger { color: #fff; }
+  body.theme-light .seg { background: rgba(0,0,0,.06); }
+  body.theme-light .seg input:checked + span { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  body.theme-light .switch .knob { background: rgba(0,0,0,.15); }
+  body.theme-light input[type=text], body.theme-light textarea, body.theme-light select,
+  body.theme-light input[type=color] { background: #fff; }
+  body.theme-light kbd { background: #fff; border-color: rgba(0,0,0,.18); }
+  body.theme-light code { background: rgba(0,0,0,.06); }
+  body.theme-light .sc-item { background: #fff; }
+  body.theme-light .progress, body.theme-light .meter { background: rgba(0,0,0,.08); }
+  body.theme-light #voiceMeterBar { background: rgba(0,0,0,.3); }
+  body.theme-light #mobileBar button { background: rgba(0,0,0,.06); }
+  body.theme-light .panel-body::-webkit-scrollbar-thumb { background: rgba(0,0,0,.18); }
+  body.theme-light .notice.info { border-color: rgba(61,109,242,.35); }
+  body.theme-light .panel-head::before { background: rgba(0,0,0,.18); }
+  body.theme-light .perm-ok { color: #1a9e62; } body.theme-light .perm-ask { color: #b86e00; }
 
   /* ===== Телефон и планшет ===== */
   #safeProbe { position: fixed; top: 0; left: 0; width: 0; height: 0; padding-top: env(safe-area-inset-top); visibility: hidden; pointer-events: none; }
@@ -463,6 +498,14 @@
         </div>
         <div class="notice info" id="permHelp" hidden></div>
         <button class="btn" id="btnFullscreen">⛶ Во весь экран</button>
+        <div class="field">
+          <span class="label">Тема панели</span>
+          <div class="seg">
+            <label><input type="radio" name="theme" value="dark"><span>🌙 Тёмная</span></label>
+            <label><input type="radio" name="theme" value="light"><span>☀️ Светлая</span></label>
+            <label><input type="radio" name="theme" value="auto"><span>🖥 Авто</span></label>
+          </div>
+        </div>
       </div>
     </details>
 
@@ -477,6 +520,25 @@
         <div class="field">
           <label for="fontSize">Размер шрифта <output id="fontSizeOut"></output></label>
           <input type="range" id="fontSize" min="16" max="300" step="1">
+        </div>
+        <div class="field">
+          <label for="fontFamily">Шрифт</label>
+          <select id="fontFamily">
+            <option value="system">Системный (SF Pro)</option>
+            <option value="rounded">Скруглённый</option>
+            <option value="wide">Широкий — для чтения издалека</option>
+            <option value="serif">С засечками</option>
+            <option value="classic">Helvetica / Arial</option>
+            <option value="mono">Моноширинный</option>
+          </select>
+        </div>
+        <div class="field">
+          <span class="label">Толщина букв</span>
+          <div class="seg">
+            <label><input type="radio" name="fontWeight" value="400"><span>Обычная</span></label>
+            <label><input type="radio" name="fontWeight" value="600"><span>Жирная</span></label>
+            <label><input type="radio" name="fontWeight" value="800"><span>Очень</span></label>
+          </div>
         </div>
         <div class="row">
           <div class="field">
@@ -641,6 +703,9 @@ const DEFAULTS = {
   plateOpacity: 40,      // прозрачность подложки, %: 0 — сплошная, 100 — невидимая
   lineHeight: 1.4,
   align: 'left',         // 'left' | 'center'
+  fontFamily: 'system',  // см. FONTS
+  fontWeight: '600',     // '400' | '600' | '800'
+  theme: 'dark',         // тема панели: 'dark' | 'light' | 'auto' (как в системе)
   win: null,             // {x, y, w, h} окна с текстом в режиме «Камера»; null — у камеры
   winBlack: null,        // окно в режиме «Чёрный экран»; null — крупно, на 75% экрана
   speed: 30,             // 1..100
@@ -723,7 +788,18 @@ const viewport = $('#viewport');
 const track = $('#track');
 
 // ===== Текст: оформление =====
+// Шрифты — только встроенные в систему (без загрузки из интернета)
+const FONTS = {
+  system: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", system-ui, sans-serif',
+  rounded: 'ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif',
+  wide: 'Verdana, "Trebuchet MS", Tahoma, sans-serif',
+  serif: 'ui-serif, "New York", Georgia, "Times New Roman", serif',
+  classic: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+  mono: 'ui-monospace, "SF Mono", Menlo, Monaco, monospace',
+};
 function applyTextStyle() {
+  win.style.setProperty('--ff', FONTS[S.fontFamily] || FONTS.system);
+  win.style.setProperty('--fw', S.fontWeight);
   win.style.setProperty('--fs', S.fontSize + 'px');
   win.style.setProperty('--lh', S.lineHeight);
   win.style.setProperty('--tc', S.textColor);
@@ -872,7 +948,21 @@ bindings.push(
   bindInput('plateOpacity', 'plateOpacity', { parse: Number, format: (v) => v + '%', onChange: applyTextStyle }),
   bindInput('lineHeight', 'lineHeight', { parse: Number, format: (v) => v.toFixed(2), onChange: applyTextStyle }),
   bindRadio('align', 'align', applyTextStyle),
+  bindInput('fontFamily', 'fontFamily', { onChange: applyTextStyle }),
+  bindRadio('fontWeight', 'fontWeight', applyTextStyle),
 );
+
+// ===== Тема панели: тёмная / светлая / как в системе =====
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const light = S.theme === 'light' || (S.theme === 'auto' && !darkMQ.matches);
+  document.body.classList.toggle('theme-light', light);
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.content = light ? '#f3f4f7' : '#121419';
+}
+darkMQ.addEventListener && darkMQ.addEventListener('change', applyTheme);
+bindings.push(bindRadio('theme', 'theme', applyTheme));
+applyTheme();
 
 // ===== Окно с текстом: положение и размер =====
 const WIN_MIN_W = 220, WIN_MIN_H = 110;
