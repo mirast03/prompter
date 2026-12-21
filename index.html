@@ -337,6 +337,18 @@
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
 
+  /* Перетаскивание файла в окно */
+  #dropZone {
+    position: fixed; inset: 0; z-index: 120; display: none; place-items: center;
+    background: rgba(10,14,30,.72); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    pointer-events: none;
+  }
+  #dropZone.show { display: grid; }
+  #dropZone div {
+    padding: 28px 40px; border: 2px dashed var(--accent); border-radius: 18px;
+    font-size: 22px; color: #fff; background: rgba(0,0,0,.35);
+  }
+
   /* ===== Светлая тема панели (сцена с текстом остаётся тёмной) ===== */
   body.theme-light {
     --panel-bg: rgba(246,247,250,.96);
@@ -464,6 +476,7 @@
   <button id="mbSettings" title="Настройки">⚙︎</button>
 </nav>
 <div id="safeProbe"></div>
+<div id="dropZone"><div>📂 Отпустите файл, чтобы открыть сценарий</div></div>
 
 <!-- Кнопка сворачивания панели -->
 <button id="panelToggle" title="Свернуть / развернуть панель">›</button>
@@ -515,6 +528,11 @@
         <div class="field">
           <label for="script">Сценарий</label>
           <textarea id="script" spellcheck="false" placeholder="Вставьте или напишите текст сценария…"></textarea>
+          <div class="row">
+            <button class="btn" id="btnOpenFile">📂 Открыть файл</button>
+            <input type="file" id="fileInput" accept=".txt,.md,.markdown,.text,.docx,.odt,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text" hidden>
+          </div>
+          <span class="hint">Word (.docx), .odt, .txt или .md. Файл можно просто перетащить в окно.</span>
           <span class="hint" id="marksHint">Метки: <code>[ПАУЗА]</code> — текст остановится, <code>[ДУБЛЬ 2]</code> или <code>[ЧАСТЬ Вступление]</code> — новая часть.</span>
         </div>
         <div class="field">
@@ -940,8 +958,9 @@ function bindCheck(id, key, onChange) {
 // Все привязки — чтобы разом обновить панель после загрузки сценария
 const bindings = [];
 
+const scriptBinding = bindInput('script', 'text', { onChange: renderText });
 bindings.push(
-  bindInput('script', 'text', { onChange: renderText }),
+  scriptBinding,
   bindInput('fontSize', 'fontSize', { parse: Number, format: (v) => v + ' px', onChange: applyTextStyle }),
   bindInput('textColor', 'textColor', { onChange: applyTextStyle }),
   bindInput('plateColor', 'plateColor', { onChange: applyTextStyle }),
@@ -2172,6 +2191,137 @@ function renderScenarios() {
 
 $('#btnScSave').addEventListener('click', saveScenario);
 $('#scName').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveScenario(); });
+
+// ===== Импорт текста из файла (.txt, .md, .docx, .odt) =====
+// .docx и .odt — это zip-архивы с XML внутри. Распаковываем встроенным
+// в браузер DecompressionStream, без сторонних библиотек.
+async function inflateRaw(bytes) {
+  const ds = new DecompressionStream('deflate-raw');
+  const out = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(out).arrayBuffer());
+}
+
+// Достать один файл из zip-архива по имени
+async function unzipEntry(buf, wanted) {
+  const v = new DataView(buf);
+  // конец центрального каталога — ищем подпись с конца файла
+  let eocd = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) {
+    if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('файл повреждён или это не документ Word');
+  const count = v.getUint16(eocd + 10, true);
+  let p = v.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (v.getUint32(p, true) !== 0x02014b50) break;
+    const method = v.getUint16(p + 10, true);
+    const size = v.getUint32(p + 20, true);
+    const nameLen = v.getUint16(p + 28, true), extraLen = v.getUint16(p + 30, true), commLen = v.getUint16(p + 32, true);
+    const local = v.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(buf, p + 46, nameLen));
+    if (name === wanted) {
+      const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      const data = new Uint8Array(buf, start, size);
+      if (method === 0) return dec.decode(data);
+      if (method === 8) return dec.decode(await inflateRaw(data));
+      throw new Error('неизвестный способ сжатия');
+    }
+    p += 46 + nameLen + extraLen + commLen;
+  }
+  throw new Error('в архиве нет текста документа');
+}
+
+// Текст из XML документа: абзацы — с новой строки, табы и переносы сохраняем
+function textFromXml(xml, kind) {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const isPara = kind === 'docx' ? (n) => n.localName === 'p' : (n) => n.localName === 'p' || n.localName === 'h';
+  const paras = [...doc.getElementsByTagNameNS('*', '*')].filter(isPara)
+    .filter((n) => !(n.parentNode && isPara(n.parentNode))); // вложенные абзацы не дублируем
+  return paras.map((para) => {
+    let t = '';
+    const walk = (node) => {
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) { if (kind === 'odt' || (c.parentNode && c.parentNode.localName === 't')) t += c.nodeValue; continue; }
+        if (c.nodeType !== 1) continue;
+        const ln = c.localName;
+        if (ln === 'tab') t += '\t';
+        else if (ln === 'br' || ln === 'cr' || ln === 'line-break') t += '\n';
+        else if (kind === 'odt' && ln === 's') t += ' '.repeat(Number(c.getAttribute('text:c') || 1));
+        else if (kind === 'docx' && (ln === 'delText' || ln === 'instrText')) { /* удалённый текст и поля не берём */ }
+        else walk(c);
+      }
+    };
+    walk(para);
+    return t;
+  }).join('\n');
+}
+
+// .txt: UTF-8, а если не получилось — кириллица Windows (cp1251)
+function decodeText(buf) {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); }
+  catch (_) { return new TextDecoder('windows-1251').decode(b); }
+}
+
+async function readScriptFile(file) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const buf = await file.arrayBuffer();
+  if (ext === 'docx') return textFromXml(await unzipEntry(buf, 'word/document.xml'), 'docx');
+  if (ext === 'odt') return textFromXml(await unzipEntry(buf, 'content.xml'), 'odt');
+  if (ext === 'pages') throw new Error('файлы Pages не читаются — в Pages выберите «Файл → Экспортировать → Word»');
+  if (ext === 'doc') throw new Error('старый формат .doc не читается — сохраните документ как .docx');
+  return decodeText(buf);
+}
+
+async function importFile(file) {
+  if (!file) return;
+  let text;
+  try {
+    text = await readScriptFile(file);
+  } catch (err) {
+    notify('Не удалось открыть «' + file.name + '»: ' + err.message, 'error', 6000);
+    return;
+  }
+  // аккуратный текст: единые переносы строк, без лишних пустых строк
+  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (!text) { notify('В файле «' + file.name + '» нет текста', 'warn'); return; }
+  const cur = S.text.trim();
+  if (cur && S.text !== SAMPLE_TEXT && cur !== text && !confirm('Заменить текущий текст текстом из файла «' + file.name + '»?')) return;
+  restart();
+  S.text = text;
+  scriptBinding.sync();
+  renderText();
+  layoutScroll();
+  onSettingsChanged();
+  $('#scName').value = file.name.replace(/\.[^.]+$/, '');
+  notify('Открыт сценарий «' + file.name + '» — его можно сохранить в «Сценариях»');
+}
+
+$('#btnOpenFile').addEventListener('click', () => $('#fileInput').click());
+$('#fileInput').addEventListener('change', (e) => {
+  importFile(e.target.files[0]);
+  e.target.value = ''; // чтобы тот же файл можно было открыть ещё раз
+});
+
+// Перетаскивание файла в любое место окна
+(function setupDrop() {
+  const zone = $('#dropZone');
+  let depth = 0;
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  document.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; zone.classList.add('show'); });
+  document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  document.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; zone.classList.remove('show'); } });
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); // иначе браузер откроет файл вместо суфлёра
+    depth = 0;
+    zone.classList.remove('show');
+    importFile(e.dataTransfer.files[0]);
+  });
+})();
 
 // ===== Короткая подсказка снизу экрана =====
 let hudTimer = 0;
