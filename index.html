@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Телесуфлёр</title>
+<style>
+  /* ===== Базовые переменные оформления ===== */
+  :root {
+    --bg: #000;
+    --panel-bg: rgba(18, 20, 25, 0.94);
+    --panel-border: rgba(255, 255, 255, 0.08);
+    --card: rgba(255, 255, 255, 0.04);
+    --text: #e8eaf0;
+    --muted: #8b90a0;
+    --accent: #7aa2ff;
+    --accent-dim: rgba(122, 162, 255, 0.18);
+    --danger: #ff4d5e;
+    --warn: #ffb347;
+    --ok: #3ddc97;
+    --radius: 10px;
+    --panel-w: 340px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+
+  /* ===== Сцена (фон на весь экран) ===== */
+  #stage { position: fixed; inset: 0; background: #000; overflow: hidden; }
+
+  /* ===== Боковая панель настроек ===== */
+  #panel {
+    position: fixed; top: 0; right: 0; bottom: 0; width: var(--panel-w);
+    background: var(--panel-bg); border-left: 1px solid var(--panel-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    display: flex; flex-direction: column; z-index: 50;
+    transition: transform .25s ease;
+  }
+  body.panel-collapsed #panel { transform: translateX(100%); }
+  body.ui-hidden #panel, body.ui-hidden #panelToggle { display: none; }
+
+  .panel-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 14px 16px; border-bottom: 1px solid var(--panel-border);
+  }
+  .panel-head h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; letter-spacing: .2px; }
+  .panel-body { flex: 1; overflow-y: auto; padding: 8px 12px 24px; }
+  .panel-body::-webkit-scrollbar { width: 8px; }
+  .panel-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 4px; }
+
+  /* Кнопка сворачивания панели (видна всегда, кроме режима «спрятано») */
+  #panelToggle {
+    position: fixed; top: 12px; right: calc(var(--panel-w) + 10px); z-index: 51;
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid var(--panel-border); background: var(--panel-bg);
+    cursor: pointer; display: grid; place-items: center; font-size: 15px;
+    transition: right .25s ease, transform .25s ease;
+  }
+  #panelToggle:hover { border-color: var(--accent); }
+  body.panel-collapsed #panelToggle { right: 12px; transform: rotate(180deg); }
+
+  /* Разделы панели */
+  details.section {
+    background: var(--card); border: 1px solid var(--panel-border);
+    border-radius: var(--radius); margin: 8px 0; overflow: hidden;
+  }
+  details.section > summary {
+    list-style: none; cursor: pointer; user-select: none;
+    padding: 11px 14px; font-weight: 600; font-size: 12px;
+    text-transform: uppercase; letter-spacing: .8px; color: #c6cad6;
+    display: flex; align-items: center; gap: 8px;
+  }
+  details.section > summary::-webkit-details-marker { display: none; }
+  details.section > summary::after {
+    content: "›"; margin-left: auto; font-size: 16px; color: var(--muted);
+    transition: transform .2s ease;
+  }
+  details.section[open] > summary::after { transform: rotate(90deg); }
+  .section-body { padding: 2px 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+
+  /* Элементы управления */
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field > label, .label { color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; }
+  .field > label output { color: var(--text); font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .hint { color: var(--muted); font-size: 11.5px; }
+
+  .btn {
+    border: 1px solid var(--panel-border); background: rgba(255,255,255,.06);
+    border-radius: 8px; padding: 8px 12px; cursor: pointer; white-space: nowrap;
+    transition: background .15s, border-color .15s;
+  }
+  .btn:hover { background: rgba(255,255,255,.1); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  .btn.small { padding: 4px 8px; font-size: 12px; }
+  .icon-btn { background: none; border: none; cursor: pointer; color: var(--muted); font-size: 16px; padding: 2px 6px; }
+  .icon-btn:hover { color: var(--text); }
+
+  /* Сегментированный переключатель (радио-кнопки) */
+  .seg { display: flex; background: rgba(0,0,0,.35); border-radius: 8px; padding: 3px; gap: 3px; }
+  .seg label { flex: 1; text-align: center; cursor: pointer; }
+  .seg input { display: none; }
+  .seg span { display: block; padding: 6px 8px; border-radius: 6px; color: var(--muted); transition: .15s; }
+  .seg input:checked + span { background: rgba(255,255,255,.12); color: var(--text); }
+
+  /* Переключатель-тумблер */
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
+  .switch input { display: none; }
+  .switch .knob {
+    width: 36px; height: 20px; border-radius: 10px; background: rgba(255,255,255,.15);
+    position: relative; flex: none; transition: background .2s;
+  }
+  .switch .knob::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; transition: transform .2s;
+  }
+  .switch input:checked + .knob { background: var(--accent); }
+  .switch input:checked + .knob::after { transform: translateX(16px); }
+
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=text], textarea, select {
+    width: 100%; background: rgba(0,0,0,.35); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: 8px 10px; outline: none;
+  }
+  input[type=text]:focus, textarea:focus, select:focus { border-color: var(--accent); }
+  input[type=color] {
+    width: 100%; height: 32px; padding: 2px; border: 1px solid var(--panel-border);
+    border-radius: 8px; background: rgba(0,0,0,.35); cursor: pointer;
+  }
+
+  /* Сообщения в панели */
+  .notice { border-radius: 8px; padding: 9px 11px; font-size: 12px; line-height: 1.5; }
+  .notice.error { background: rgba(255,77,94,.12); border: 1px solid rgba(255,77,94,.35); }
+  .notice.warn  { background: rgba(255,179,71,.10); border: 1px solid rgba(255,179,71,.35); }
+  .notice.info  { background: var(--accent-dim); border: 1px solid rgba(122,162,255,.35); }
+  .notice:empty { display: none; }
+  .notice ol { margin: 6px 0 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+
+<!-- Сцена: фон (камера или чёрный экран) и окно с текстом -->
+<div id="stage"></div>
+
+<!-- Кнопка сворачивания панели -->
+<button id="panelToggle" title="Свернуть / развернуть панель">›</button>
+
+<!-- Боковая панель настроек -->
+<aside id="panel">
+  <div class="panel-head">
+    <h1>Телесуфлёр</h1>
+  </div>
+  <div class="panel-body">
+
+    <details class="section" id="secMode" open>
+      <summary>Режим</summary>
+      <div class="section-body"></div>
+    </details>
+
+    <details class="section" id="secText" open>
+      <summary>Текст</summary>
+      <div class="section-body"></div>
+    </details>
+
+    <details class="section" id="secScroll" open>
+      <summary>Прокрутка</summary>
+      <div class="section-body"></div>
+    </details>
+
+    <details class="section" id="secFeatures">
+      <summary>Функции</summary>
+      <div class="section-body"></div>
+    </details>
+
+    <details class="section" id="secRecord">
+      <summary>Запись</summary>
+      <div class="section-body"></div>
+    </details>
+
+    <details class="section" id="secScenarios">
+      <summary>Сценарии</summary>
+      <div class="section-body"></div>
+    </details>
+
+  </div>
+</aside>
+
+<script>
+'use strict';
+
+// ===== Короткие помощники =====
+const $ = (sel) => document.querySelector(sel);
+
+// ===== Панель: сворачивание =====
+function setPanelOpen(open) {
+  document.body.classList.toggle('panel-collapsed', !open);
+}
+$('#panelToggle').addEventListener('click', () => {
+  setPanelOpen(document.body.classList.contains('panel-collapsed'));
+});
+</script>
+</body>
+</html>
