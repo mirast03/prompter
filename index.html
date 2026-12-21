@@ -187,6 +187,8 @@
 
   /* Отзеркаливание текста по горизонтали (суфлёр со стеклом) */
   #win.mirrored #viewport { transform: scaleX(-1); }
+  /* цифры отсчёта читаются через то же стекло — отражаем и их */
+  body.text-mirrored #countdown { transform: scaleX(-1); }
 
   /* Бегущая строка: весь текст в одну линию */
   #track.ticker { right: auto; width: max-content; white-space: pre; padding-top: 0; padding-bottom: 0; }
@@ -932,7 +934,10 @@ const linePosBinding = bindInput('linePos', 'linePos', {
 bindings.push(linePosBinding, bindCheck('optReadLine', 'readLine', layoutScroll));
 
 // ===== Отзеркаливание текста =====
-function applyMirror() { win.classList.toggle('mirrored', S.mirror); }
+function applyMirror() {
+  win.classList.toggle('mirrored', S.mirror);
+  document.body.classList.toggle('text-mirrored', S.mirror);
+}
 bindings.push(bindCheck('optMirror', 'mirror', applyMirror));
 bindings.push(
   speedBinding,
