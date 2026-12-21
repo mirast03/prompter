@@ -165,6 +165,24 @@
     will-change: transform;
   }
   #track.empty { color: rgba(255,255,255,.35); font-weight: 400; }
+  /* Линия чтения: полоса высотой в строку; всё вне её приглушено маской */
+  #readBand {
+    position: absolute; left: 0; right: 0; display: none; cursor: ns-resize;
+    background: rgba(255,255,255,.06);
+    border-top: 1px solid rgba(122,162,255,.45); border-bottom: 1px solid rgba(122,162,255,.45);
+  }
+  #readBand::before { /* треугольник-указатель слева */
+    content: ""; position: absolute; left: 0; top: 50%; margin-top: -8px;
+    border: 8px solid transparent; border-left: 10px solid var(--accent);
+  }
+  #win.readline #readBand { display: block; }
+  #win.readline #viewport {
+    -webkit-mask-image: linear-gradient(to bottom,
+      rgba(0,0,0,.3) calc(var(--bt) - 12px), #000 var(--bt), #000 var(--bb), rgba(0,0,0,.3) calc(var(--bb) + 12px));
+    mask-image: linear-gradient(to bottom,
+      rgba(0,0,0,.3) calc(var(--bt) - 12px), #000 var(--bt), #000 var(--bb), rgba(0,0,0,.3) calc(var(--bb) + 12px));
+  }
+
   /* Бегущая строка: весь текст в одну линию */
   #track.ticker { right: auto; width: max-content; white-space: pre; padding-top: 0; padding-bottom: 0; }
 
@@ -255,6 +273,7 @@
   <div id="win">
     <div id="viewport">
       <div id="track"></div>
+      <div id="readBand" title="Потяните, чтобы сдвинуть линию чтения"></div>
     </div>
     <div class="win-grip"></div>
     <div id="winResize" title="Потяните, чтобы изменить размер"></div>
@@ -362,6 +381,12 @@
       <summary>Функции</summary>
       <div class="section-body">
         <label class="switch"><span>⏱ Отсчёт 3-2-1 перед стартом</span><input type="checkbox" id="optCountdown"><span class="knob"></span></label>
+        <label class="switch"><span>➖ Линия чтения</span><input type="checkbox" id="optReadLine"><span class="knob"></span></label>
+        <div class="field" id="linePosField">
+          <label for="linePos">Высота линии <output id="linePosOut"></output></label>
+          <input type="range" id="linePos" min="0.05" max="0.95" step="0.01">
+          <span class="hint">Линию можно двигать и мышкой прямо в окне с текстом.</span>
+        </div>
         <label class="switch"><span>⌨️ Горячие клавиши</span><input type="checkbox" id="optHotkeys"><span class="knob"></span></label>
         <div class="keys" id="keysHelp">
           <div><kbd>Пробел</kbd> старт / пауза</div>
@@ -428,6 +453,8 @@ const DEFAULTS = {
   cameraId: '',          // выбранная камера ('' — по умолчанию)
   hotkeys: true,         // горячие клавиши
   countdown: false,      // отсчёт 3-2-1 перед стартом
+  readLine: false,       // линия чтения
+  linePos: 0.35,         // высота линии чтения (доля высоты окна); отсюда же начинается текст
   panelOpen: true,       // панель развёрнута
   sections: {},          // какие разделы панели открыты: {id: true/false}
 };
@@ -644,9 +671,6 @@ addEventListener('resize', applyWinRect);
 // pos — насколько текст уехал (px), max — где текст кончается.
 const scroll = { pos: 0, max: 0, running: false };
 
-// Где в окне стоит «точка чтения» (доля высоты): отсюда текст начинается
-function readPos() { return 0.35; }
-
 // Высота одной строки в px
 function lineHeightPx() { return S.fontSize * S.lineHeight; }
 
@@ -658,31 +682,75 @@ function pxPerSec() {
   return isTicker() ? S.fontSize * 6 * S.speed / 30 : lineHeightPx() * S.speed / 30;
 }
 
-// Высота, на которой стоит бегущая строка (доля высоты окна)
-function tickerPos() { return 0.5; }
+// Верх «строки чтения» в px от верха окна: здесь стоит линия чтения,
+// с этой высоты начинается текст и до неё доезжает последняя строка
+function readTopPx() {
+  const vh = viewport.clientHeight;
+  return Math.round(clamp(vh * S.linePos, 0, Math.max(0, vh - lineHeightPx())));
+}
 
 // Пересчитать отступы и границы прокрутки (после смены текста, шрифта, размера окна)
 function layoutScroll() {
   const ratio = scroll.max > 0 ? scroll.pos / scroll.max : 0;
   const vw = viewport.clientWidth, vh = viewport.clientHeight;
+  const lh = lineHeightPx(), top = readTopPx();
   if (isTicker()) {
-    // текст начинается и заканчивается в центре окна — прямо под камерой
+    // текст начинается и заканчивается в центре окна — прямо под камерой;
+    // по высоте строка стоит на линии чтения, а без неё — посередине
     track.style.paddingTop = track.style.paddingBottom = '';
     track.style.paddingLeft = track.style.paddingRight = Math.round(vw / 2) + 'px';
-    track.style.top = Math.round(vh * tickerPos() - lineHeightPx() / 2) + 'px';
+    track.style.top = (S.readLine ? top : Math.round((vh - lh) / 2)) + 'px';
     scroll.max = Math.max(0, track.offsetWidth - vw);
   } else {
-    // отступ сверху — чтобы первая строка стояла на точке чтения,
+    // отступ сверху — чтобы первая строка стояла на линии чтения,
     // снизу — чтобы последняя строка могла до неё доехать
     track.style.paddingLeft = track.style.paddingRight = '';
     track.style.top = '';
-    track.style.paddingTop = Math.round(vh * readPos()) + 'px';
-    track.style.paddingBottom = Math.round(vh * (1 - readPos())) + 'px';
+    track.style.paddingTop = top + 'px';
+    track.style.paddingBottom = Math.max(0, vh - top - lh) + 'px';
     scroll.max = Math.max(0, track.offsetHeight - vh);
   }
   scroll.pos = clamp(ratio * scroll.max, 0, scroll.max);
   applyPos();
+  layoutReadLine();
 }
+
+// ===== Линия чтения =====
+function layoutReadLine() {
+  win.classList.toggle('readline', S.readLine);
+  $('#linePosField').hidden = !S.readLine;
+  if (!S.readLine) return;
+  const top = readTopPx(), lh = lineHeightPx();
+  const band = $('#readBand');
+  band.style.top = top + 'px';
+  band.style.height = lh + 'px';
+  viewport.style.setProperty('--bt', top + 'px');
+  viewport.style.setProperty('--bb', (top + lh) + 'px');
+}
+
+// Двигаем линию мышкой прямо в окне
+(function setupReadBandDrag() {
+  const band = $('#readBand');
+  let dragging = false;
+  band.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    try { band.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  band.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const r = viewport.getBoundingClientRect();
+    // центр полосы идёт за курсором
+    const p = clamp((e.clientY - r.top - lineHeightPx() / 2) / r.height, 0.05, 0.95);
+    S.linePos = Math.round(p * 100) / 100; // как шаг ползунка
+    linePosBinding.sync();
+    layoutScroll();
+  });
+  const end = () => { if (dragging) { dragging = false; onSettingsChanged(); } };
+  band.addEventListener('pointerup', end);
+  band.addEventListener('pointercancel', end);
+})();
 
 function applyPos() {
   track.style.transform = isTicker()
@@ -785,6 +853,10 @@ new ResizeObserver(layoutScroll).observe(viewport);
 new ResizeObserver(layoutScroll).observe(track);
 
 const speedBinding = bindInput('speed', 'speed', { parse: Number });
+const linePosBinding = bindInput('linePos', 'linePos', {
+  parse: Number, format: (v) => Math.round(v * 100) + '%', onChange: layoutScroll,
+});
+bindings.push(linePosBinding, bindCheck('optReadLine', 'readLine', layoutScroll));
 bindings.push(
   speedBinding,
   bindRadio('direction', 'direction', onDirectionChanged),
