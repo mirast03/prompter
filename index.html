@@ -223,6 +223,25 @@
   }
   #hud.show { opacity: 1; }
 
+  /* Отсчёт 3-2-1 */
+  #countdown {
+    position: fixed; inset: 0; z-index: 40; display: none; place-items: center; pointer-events: none;
+    background: rgba(0,0,0,.25);
+  }
+  #countdown.show { display: grid; }
+  #countdown span {
+    font-size: min(38vh, 38vw); font-weight: 700; line-height: 1; color: #fff;
+    text-shadow: 0 0 40px rgba(0,0,0,.6), 0 4px 30px rgba(0,0,0,.5);
+    font-variant-numeric: tabular-nums;
+  }
+  #countdown span.tick { animation: cdTick 1s ease-out both; }
+  @keyframes cdTick {
+    0% { opacity: 0; transform: scale(1.35); }
+    20% { opacity: 1; transform: scale(1); }
+    80% { opacity: 1; }
+    100% { opacity: 0; transform: scale(.85); }
+  }
+
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
@@ -245,6 +264,7 @@
 <!-- Всплывающие уведомления -->
 <div id="toasts"></div>
 <div id="hud"></div>
+<div id="countdown"><span></span></div>
 
 <!-- Кнопка сворачивания панели -->
 <button id="panelToggle" title="Свернуть / развернуть панель">›</button>
@@ -341,6 +361,7 @@
     <details class="section" id="secFeatures">
       <summary>Функции</summary>
       <div class="section-body">
+        <label class="switch"><span>⏱ Отсчёт 3-2-1 перед стартом</span><input type="checkbox" id="optCountdown"><span class="knob"></span></label>
         <label class="switch"><span>⌨️ Горячие клавиши</span><input type="checkbox" id="optHotkeys"><span class="knob"></span></label>
         <div class="keys" id="keysHelp">
           <div><kbd>Пробел</kbd> старт / пауза</div>
@@ -406,6 +427,7 @@ const DEFAULTS = {
   mode: 'black',         // 'camera' | 'black'
   cameraId: '',          // выбранная камера ('' — по умолчанию)
   hotkeys: true,         // горячие клавиши
+  countdown: false,      // отсчёт 3-2-1 перед стартом
   panelOpen: true,       // панель развёрнута
   sections: {},          // какие разделы панели открыты: {id: true/false}
 };
@@ -685,20 +707,55 @@ function nudge(delta) {
 
 const btnPlay = $('#btnPlay');
 function updateRunUI() {
-  btnPlay.textContent = scroll.running ? '⏸ Пауза' : '▶ Старт';
+  btnPlay.textContent = countdown.active ? '✕ Отменить отсчёт' : scroll.running ? '⏸ Пауза' : '▶ Старт';
 }
 
-// Запустить прокрутку (если текст уже в конце — начать сначала)
+// ===== Отсчёт 3-2-1 =====
+const countdown = { active: false, timer: 0 };
+const cdEl = $('#countdown'), cdNum = $('#countdown span');
+
+function runCountdown(onDone) {
+  countdown.active = true;
+  updateRunUI();
+  let n = 3;
+  const tick = () => {
+    if (n === 0) { stopCountdown(); onDone(); return; }
+    cdNum.textContent = n;
+    cdNum.classList.remove('tick');
+    void cdNum.offsetWidth; // перезапуск CSS-анимации для новой цифры
+    cdNum.classList.add('tick');
+    n--;
+    countdown.timer = setTimeout(tick, 1000);
+  };
+  cdEl.classList.add('show');
+  tick();
+}
+function stopCountdown() {
+  clearTimeout(countdown.timer);
+  countdown.active = false;
+  cdEl.classList.remove('show');
+  updateRunUI();
+}
+
+// Запустить прокрутку (если текст уже в конце — начать сначала), с отсчётом, если он включён
 function requestStart() {
-  if (scroll.max > 0 && scroll.pos >= scroll.max - 0.5) scroll.pos = 0;
+  if (countdown.active || scroll.running) return;
+  if (scroll.max > 0 && scroll.pos >= scroll.max - 0.5) { scroll.pos = 0; applyPos(); }
+  if (S.countdown) runCountdown(beginScrolling);
+  else beginScrolling();
+}
+// Текст поехал
+function beginScrolling() {
   scroll.running = true;
   updateRunUI();
 }
+// Пауза (заодно отменяет отсчёт, если он идёт)
 function pause() {
+  if (countdown.active) stopCountdown();
   scroll.running = false;
   updateRunUI();
 }
-function toggleRun() { scroll.running ? pause() : requestStart(); }
+function toggleRun() { (scroll.running || countdown.active) ? pause() : requestStart(); }
 // «Сначала»: вернуть текст в начало и остановить
 function restart() {
   pause();
@@ -1011,7 +1068,10 @@ document.addEventListener('click', blurControls);
 document.addEventListener('change', blurControls);
 
 function applyHotkeysUI() { $('#keysHelp').classList.toggle('off', !S.hotkeys); }
-bindings.push(bindCheck('optHotkeys', 'hotkeys', applyHotkeysUI));
+bindings.push(
+  bindCheck('optHotkeys', 'hotkeys', applyHotkeysUI),
+  bindCheck('optCountdown', 'countdown'),
+);
 
 // ===== Запуск =====
 applyHotkeysUI();
