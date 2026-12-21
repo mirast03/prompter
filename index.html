@@ -165,6 +165,8 @@
     will-change: transform;
   }
   #track.empty { color: rgba(255,255,255,.35); font-weight: 400; }
+  /* Бегущая строка: весь текст в одну линию */
+  #track.ticker { right: auto; width: max-content; white-space: pre; padding-top: 0; padding-bottom: 0; }
 
   /* Рамка окна: за неё окно перетаскивается, за угол — растягивается */
   #win { cursor: move; outline: 1px dashed transparent; outline-offset: -1px; transition: outline-color .2s; }
@@ -264,6 +266,13 @@
       <summary>Прокрутка</summary>
       <div class="section-body">
         <div class="field">
+          <span class="label">Направление</span>
+          <div class="seg">
+            <label><input type="radio" name="direction" value="vertical"><span>↑ Сверху вниз</span></label>
+            <label><input type="radio" name="direction" value="horizontal"><span>Слева направо →</span></label>
+          </div>
+        </div>
+        <div class="field">
           <label for="speed">Скорость <output id="speedOut"></output></label>
           <input type="range" id="speed" min="1" max="100" step="1">
         </div>
@@ -329,6 +338,7 @@ const DEFAULTS = {
   align: 'left',         // 'left' | 'center'
   win: null,             // {x, y, w, h} окна с текстом; null — поставить у камеры
   speed: 30,             // 1..100
+  direction: 'vertical', // 'vertical' — обычный суфлёр, 'horizontal' — бегущая строка
 };
 
 // Текущее состояние (S — «settings»)
@@ -354,8 +364,13 @@ function applyTextStyle() {
 // ===== Текст: содержимое =====
 function renderText() {
   const empty = !S.text.trim();
+  const ticker = S.direction === 'horizontal';
   track.classList.toggle('empty', empty);
-  track.textContent = empty ? 'Здесь появится текст сценария' : S.text;
+  track.classList.toggle('ticker', ticker);
+  let text = empty ? 'Здесь появится текст сценария' : S.text;
+  // для бегущей строки склеиваем абзацы в одну линию через разделитель
+  if (ticker) text = text.trim().replace(/\s*\n+\s*/g, '   •   ');
+  track.textContent = text;
 }
 
 // ===== Привязка элементов управления к настройкам =====
@@ -506,24 +521,51 @@ function lineHeightPx() { return S.fontSize * S.lineHeight; }
 
 // Скорость в px/сек. Привязана к высоте строки, чтобы при смене шрифта
 // темп чтения (строк в секунду) не менялся: 30 ≈ одна строка в секунду.
-function pxPerSec() { return lineHeightPx() * S.speed / 30; }
+// Для бегущей строки — от размера шрифта: 30 ≈ 11 букв в секунду.
+function isTicker() { return S.direction === 'horizontal'; }
+function pxPerSec() {
+  return isTicker() ? S.fontSize * 6 * S.speed / 30 : lineHeightPx() * S.speed / 30;
+}
+
+// Высота, на которой стоит бегущая строка (доля высоты окна)
+function tickerPos() { return 0.5; }
 
 // Пересчитать отступы и границы прокрутки (после смены текста, шрифта, размера окна)
 function layoutScroll() {
   const ratio = scroll.max > 0 ? scroll.pos / scroll.max : 0;
-  const vh = viewport.clientHeight;
-  // отступ сверху — чтобы первая строка стояла на точке чтения,
-  // снизу — чтобы последняя строка могла до неё доехать
-  track.style.paddingTop = Math.round(vh * readPos()) + 'px';
-  track.style.paddingBottom = Math.round(vh * (1 - readPos())) + 'px';
-  scroll.max = Math.max(0, track.offsetHeight - vh);
+  const vw = viewport.clientWidth, vh = viewport.clientHeight;
+  if (isTicker()) {
+    // текст начинается и заканчивается в центре окна — прямо под камерой
+    track.style.paddingTop = track.style.paddingBottom = '';
+    track.style.paddingLeft = track.style.paddingRight = Math.round(vw / 2) + 'px';
+    track.style.top = Math.round(vh * tickerPos() - lineHeightPx() / 2) + 'px';
+    scroll.max = Math.max(0, track.offsetWidth - vw);
+  } else {
+    // отступ сверху — чтобы первая строка стояла на точке чтения,
+    // снизу — чтобы последняя строка могла до неё доехать
+    track.style.paddingLeft = track.style.paddingRight = '';
+    track.style.top = '';
+    track.style.paddingTop = Math.round(vh * readPos()) + 'px';
+    track.style.paddingBottom = Math.round(vh * (1 - readPos())) + 'px';
+    scroll.max = Math.max(0, track.offsetHeight - vh);
+  }
   scroll.pos = clamp(ratio * scroll.max, 0, scroll.max);
   applyPos();
 }
 
 function applyPos() {
-  track.style.transform = `translate3d(0, ${-scroll.pos}px, 0)`;
+  track.style.transform = isTicker()
+    ? `translate3d(${-scroll.pos}px, 0, 0)`   // строка едет влево — читается слева направо
+    : `translate3d(0, ${-scroll.pos}px, 0)`;  // текст едет вверх
   $('#progressBar').style.width = (scroll.max ? (scroll.pos / scroll.max) * 100 : 0) + '%';
+}
+
+// Шаг для стрелок ←/→: две строки или четверть ширины окна
+function nudgeStep() { return isTicker() ? viewport.clientWidth / 4 : lineHeightPx() * 2; }
+
+function onDirectionChanged() {
+  renderText();
+  layoutScroll();
 }
 
 // Сдвинуть текст на delta px (стрелки ←/→)
@@ -576,7 +618,10 @@ function frame(now) {
 new ResizeObserver(layoutScroll).observe(viewport);
 new ResizeObserver(layoutScroll).observe(track);
 
-bindings.push(bindInput('speed', 'speed', { parse: Number }));
+bindings.push(
+  bindInput('speed', 'speed', { parse: Number }),
+  bindRadio('direction', 'direction', onDirectionChanged),
+);
 
 applyTextStyle();
 renderText();
