@@ -2148,7 +2148,7 @@ function showInstallHint(html) {
 }
 
 $('#btnInstall').addEventListener('click', async () => {
-  if (installPrompt) {
+  if (installPrompt && !PLATFORM.ios) {
     installPrompt.prompt();
     await installPrompt.userChoice.catch(() => {});
     installPrompt = null;
