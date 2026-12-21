@@ -320,6 +320,18 @@
   .perm-chips span { white-space: nowrap; }
   .perm-ok { color: var(--ok); } .perm-ask { color: var(--warn); } .perm-no { color: var(--danger); }
 
+  /* Метки в тексте */
+  .mark {
+    display: inline-block; vertical-align: middle; font-size: max(.4em, 13px); line-height: 1.3;
+    font-weight: 600; padding: .15em .6em; margin: 0 .2em; border-radius: .6em;
+    background: rgba(122,162,255,.2); color: #b9ccff; border: 1px solid rgba(122,162,255,.45);
+  }
+  .mark.part { background: rgba(255,179,71,.16); color: #ffd59a; border-color: rgba(255,179,71,.45); }
+  #track.ticker .mark { margin: 0 .5em; }
+  code { font: 12px ui-monospace, Menlo, monospace; background: rgba(255,255,255,.08); padding: 0 4px; border-radius: 4px; }
+  .parts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .parts .btn.current { border-color: var(--accent); color: var(--accent); }
+
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
@@ -460,6 +472,7 @@
         <div class="field">
           <label for="script">Сценарий</label>
           <textarea id="script" spellcheck="false" placeholder="Вставьте или напишите текст сценария…"></textarea>
+          <span class="hint" id="marksHint">Метки: <code>[ПАУЗА]</code> — текст остановится, <code>[ДУБЛЬ 2]</code> или <code>[ЧАСТЬ Вступление]</code> — новая часть.</span>
         </div>
         <div class="field">
           <label for="fontSize">Размер шрифта <output id="fontSizeOut"></output></label>
@@ -518,6 +531,10 @@
           <button class="btn" id="btnRestart">⏮ Сначала</button>
         </div>
         <div class="progress"><div id="progressBar"></div></div>
+        <div class="field" id="partsField" hidden>
+          <span class="label">Части сценария <span class="hint">клавиши [ и ]</span></span>
+          <div class="parts" id="partsList"></div>
+        </div>
       </div>
     </details>
 
@@ -540,6 +557,7 @@
         </div>
         <div class="hint" id="voiceStatus" hidden></div>
         <div class="notice error" id="voiceMsg"></div>
+        <label class="switch"><span>🏷 Метки в тексте ([ПАУЗА], [ДУБЛЬ])</span><input type="checkbox" id="optMarks"><span class="knob"></span></label>
         <label class="switch"><span>🪞 Отзеркалить текст</span><input type="checkbox" id="optMirror"><span class="knob"></span></label>
         <label class="switch"><span>⌨️ Горячие клавиши</span><input type="checkbox" id="optHotkeys"><span class="knob"></span></label>
         <div class="keys" id="keysHelp">
@@ -549,6 +567,7 @@
           <div><kbd>R</kbd> сначала</div>
           <div><kbd>F</kbd> во весь экран</div>
           <div><kbd>H</kbd> спрятать / показать панель</div>
+          <div><kbd>[</kbd> <kbd>]</kbd> предыдущая / следующая часть</div>
         </div>
       </div>
     </details>
@@ -634,6 +653,7 @@ const DEFAULTS = {
   linePos: 0.35,         // высота линии чтения (доля высоты окна); отсюда же начинается текст
   mirror: false,         // отзеркалить текст
   autoRecord: false,     // запись стартует вместе с прокруткой
+  marks: true,           // метки в тексте: [ПАУЗА], [ДУБЛЬ 2], [ЧАСТЬ …]
   voice: false,          // текст под голос
   voiceSens: 50,         // чувствительность к голосу 1..100
   panelOpen: true,       // панель развёрнута
@@ -720,7 +740,83 @@ function renderText() {
   let text = empty ? 'Здесь появится текст сценария' : S.text;
   // для бегущей строки склеиваем абзацы в одну линию через разделитель
   if (ticker) text = text.trim().replace(/\s*\n+\s*/g, '   •   ');
-  track.textContent = text;
+  track.replaceChildren();
+  if (empty || !S.marks) { track.textContent = text; return; }
+  // метки превращаем в «плашки»; их не надо читать вслух
+  const re = /\[\s*(ПАУЗА|PAUSE|СТОП|ДУБЛЬ[^\]\n]*|ЧАСТЬ[^\]\n]*|TAKE[^\]\n]*|PART[^\]\n]*)\s*\]/gi;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) track.append(text.slice(last, m.index));
+    const word = m[1].trim();
+    const isPause = /^(ПАУЗА|PAUSE|СТОП)$/i.test(word);
+    const el = document.createElement('span');
+    el.className = 'mark ' + (isPause ? 'pause' : 'part');
+    el.textContent = isPause ? '⏸ пауза' : '🎬 ' + word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    el.dataset.label = isPause ? '' : word;
+    track.append(el);
+    last = re.lastIndex;
+  }
+  if (last < text.length) track.append(text.slice(last));
+}
+
+// ===== Метки: где в прокрутке стоят паузы и начала частей =====
+// posAt — значение scroll.pos, при котором метка стоит на точке чтения
+let marks = { pauses: [], parts: [] };
+function layoutMarks() {
+  const padTop = parseFloat(track.style.paddingTop) || 0;
+  const padLeft = parseFloat(track.style.paddingLeft) || 0;
+  const posOf = (el) => isTicker() ? el.offsetLeft - padLeft : el.offsetTop - padTop;
+  marks.pauses = [...track.querySelectorAll('.mark.pause')].map((el) => clamp(posOf(el), 0, scroll.max));
+  marks.parts = [...track.querySelectorAll('.mark.part')].map((el) => ({ label: el.dataset.label, posAt: clamp(posOf(el), 0, scroll.max) }));
+  renderParts();
+}
+
+function currentPartIndex() {
+  let idx = -1;
+  marks.parts.forEach((p, i) => { if (scroll.pos >= p.posAt - 1) idx = i; });
+  return idx;
+}
+
+function renderParts() {
+  const box = $('#partsList');
+  $('#partsField').hidden = marks.parts.length === 0;
+  const key = marks.parts.map((p) => p.label + p.posAt).join('|');
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.replaceChildren(...marks.parts.map((p, i) => {
+      const b = document.createElement('button');
+      b.className = 'btn small';
+      b.textContent = p.label.charAt(0).toUpperCase() + p.label.slice(1).toLowerCase();
+      b.addEventListener('click', () => goToPart(i));
+      return b;
+    }));
+  }
+  updatePartsUI();
+}
+function updatePartsUI() {
+  const cur = currentPartIndex();
+  [...$('#partsList').children].forEach((b, i) => b.classList.toggle('current', i === cur));
+}
+
+function goToPart(i) {
+  if (!marks.parts.length) return;
+  i = clamp(i, 0, marks.parts.length - 1);
+  scroll.pos = marks.parts[i].posAt;
+  applyPos();
+  showHud('🎬 ' + marks.parts[i].label);
+}
+// следующая / предыдущая часть (клавиши ] и [)
+function stepPart(dir) {
+  if (!marks.parts.length) return;
+  const cur = currentPartIndex();
+  // «назад» из середины части — сначала в её начало
+  if (dir < 0 && cur >= 0 && scroll.pos > marks.parts[cur].posAt + 2) goToPart(cur);
+  else goToPart(cur + dir);
+}
+
+// Метка паузы попала на точку чтения между двумя кадрами?
+function pauseMarkBetween(from, to) {
+  return marks.pauses.find((p) => p > from && p <= to);
 }
 
 // ===== Привязка элементов управления к настройкам =====
@@ -933,6 +1029,7 @@ function layoutScroll() {
   scroll.pos = clamp(ratio * scroll.max, 0, scroll.max);
   applyPos();
   layoutReadLine();
+  layoutMarks();
 }
 
 // ===== Линия чтения =====
@@ -977,6 +1074,7 @@ function applyPos() {
     ? `translate3d(${-scroll.pos}px, 0, 0)`   // строка едет влево — читается слева направо
     : `translate3d(0, ${-scroll.pos}px, 0)`;  // текст едет вверх
   $('#progressBar').style.width = (scroll.max ? (scroll.pos / scroll.max) * 100 : 0) + '%';
+  updatePartsUI();
 }
 
 // Шаг для стрелок ←/→: две строки или четверть ширины окна
@@ -1088,8 +1186,14 @@ function frame(now) {
   const dt = Math.min((now - lastFrame) / 1000, 0.1); // не прыгать после сворачивания вкладки
   lastFrame = now;
   if (scroll.running) {
+    const prev = scroll.pos;
     scroll.pos += pxPerSec() * dt * voiceGate(dt, now);
-    if (scroll.pos >= scroll.max) { scroll.pos = scroll.max; pause(); } // доехали до конца
+    const stopAt = S.marks ? pauseMarkBetween(prev, scroll.pos) : undefined;
+    if (stopAt !== undefined) {           // метка [ПАУЗА] на точке чтения
+      scroll.pos = stopAt;
+      pause();
+      showHud('⏸ Пауза по метке — «Старт», чтобы продолжить');
+    } else if (scroll.pos >= scroll.max) { scroll.pos = scroll.max; pause(); } // доехали до конца
     applyPos();
   }
   requestAnimationFrame(frame);
@@ -1111,6 +1215,12 @@ function applyMirror() {
   document.body.classList.toggle('text-mirrored', S.mirror);
 }
 bindings.push(bindCheck('optMirror', 'mirror', applyMirror));
+function applyMarks() {
+  $('#marksHint').hidden = !S.marks;
+  renderText();
+  layoutScroll();
+}
+bindings.push(bindCheck('optMarks', 'marks', applyMarks));
 bindings.push(
   speedBinding,
   bindRadio('direction', 'direction', onDirectionChanged),
@@ -1855,6 +1965,7 @@ function applyAllSettings() {
   applyTextStyle();
   renderText();
   applyMirror();
+  $('#marksHint').hidden = !S.marks;
   applyHotkeysUI();
   applyWinRect();
   layoutScroll();
@@ -2021,6 +2132,8 @@ document.addEventListener('keydown', (e) => {
     case 'KeyR':       if (!e.repeat) restart(); break;
     case 'KeyF':       if (!e.repeat) toggleFullscreen(); break;
     case 'KeyH':       if (!e.repeat) toggleUi(); break;
+    case 'BracketLeft':  stepPart(-1); break;   // [ — предыдущая часть
+    case 'BracketRight': stepPart(+1); break;   // ] — следующая часть
     default: return;
   }
   // клавишу обработали: не даём ей прокрутить страницу или сдвинуть ползунок
@@ -2188,6 +2301,7 @@ applyHotkeysUI();
 document.body.classList.toggle('panel-collapsed', !S.panelOpen);
 applySections();
 applyMirror();
+$('#marksHint').hidden = !S.marks;
 applyTextStyle();
 renderText();
 applyWinRect();
