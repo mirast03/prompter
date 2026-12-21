@@ -29,6 +29,8 @@
     -webkit-font-smoothing: antialiased;
   }
   button, input, select, textarea { font: inherit; color: inherit; }
+  /* атрибут hidden должен скрывать элемент, даже если у его класса задан display */
+  [hidden] { display: none !important; }
 
   /* ===== Сцена (фон на весь экран) ===== */
   #stage { position: fixed; inset: 0; background: #000; overflow: hidden; }
