@@ -263,6 +263,16 @@
     100% { opacity: 0; transform: scale(.85); }
   }
 
+  /* Индикатор записи: красная точка и таймер (виден и при скрытой панели) */
+  #recIndicator {
+    position: fixed; top: 14px; left: 14px; z-index: 70; display: none; align-items: center; gap: 8px;
+    background: rgba(20,22,28,.85); border: 1px solid rgba(255,77,94,.5); border-radius: 20px;
+    padding: 5px 12px 5px 10px; font-size: 14px; font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  #recIndicator.show { display: flex; }
+  #recIndicator i { width: 11px; height: 11px; border-radius: 50%; background: var(--danger); animation: recPulse 1.2s ease-in-out infinite; }
+  @keyframes recPulse { 50% { opacity: .3; } }
+
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
@@ -287,6 +297,7 @@
 <div id="toasts"></div>
 <div id="hud"></div>
 <div id="countdown"><span></span></div>
+<div id="recIndicator"><i></i><span id="recTime">00:00</span></div>
 
 <!-- Кнопка сворачивания панели -->
 <button id="panelToggle" title="Свернуть / развернуть панель">›</button>
@@ -405,7 +416,12 @@
 
     <details class="section" id="secRecord">
       <summary>Запись</summary>
-      <div class="section-body"></div>
+      <div class="section-body">
+        <button class="btn danger" id="btnRecord">⏺ Записать</button>
+        <label class="switch"><span>Запись стартует вместе с прокруткой</span><input type="checkbox" id="optAutoRecord"><span class="knob"></span></label>
+        <div class="notice error" id="recMsg"></div>
+        <span class="hint">В запись попадают только камера и микрофон — текста суфлёра в видео нет. После «Стоп» файл .webm сразу скачивается.</span>
+      </div>
     </details>
 
     <details class="section" id="secScenarios">
@@ -460,6 +476,7 @@ const DEFAULTS = {
   readLine: false,       // линия чтения
   linePos: 0.35,         // высота линии чтения (доля высоты окна); отсюда же начинается текст
   mirror: false,         // отзеркалить текст
+  autoRecord: false,     // запись стартует вместе с прокруткой
   panelOpen: true,       // панель развёрнута
   sections: {},          // какие разделы панели открыты: {id: true/false}
 };
@@ -674,7 +691,7 @@ addEventListener('resize', applyWinRect);
 
 // ===== Прокрутка =====
 // pos — насколько текст уехал (px), max — где текст кончается.
-const scroll = { pos: 0, max: 0, running: false };
+const scroll = { pos: 0, max: 0, running: false, starting: false };
 
 // Высота одной строки в px
 function lineHeightPx() { return S.fontSize * S.lineHeight; }
@@ -780,7 +797,9 @@ function nudge(delta) {
 
 const btnPlay = $('#btnPlay');
 function updateRunUI() {
-  btnPlay.textContent = countdown.active ? '✕ Отменить отсчёт' : scroll.running ? '⏸ Пауза' : '▶ Старт';
+  btnPlay.textContent = countdown.active ? '✕ Отменить отсчёт'
+    : scroll.starting ? '… Готовлю запись'
+    : scroll.running ? '⏸ Пауза' : '▶ Старт';
 }
 
 // ===== Отсчёт 3-2-1 =====
@@ -810,25 +829,48 @@ function stopCountdown() {
   updateRunUI();
 }
 
-// Запустить прокрутку (если текст уже в конце — начать сначала), с отсчётом, если он включён
+// Запустить прокрутку (если текст уже в конце — начать сначала).
+// Если включён отсчёт — сначала 3-2-1. Если включена автозапись — камера и микрофон
+// готовятся параллельно с отсчётом, а запись начинается ровно тогда, когда поедет текст.
+let startSeq = 0; // номер попытки старта: пауза во время подготовки отменяет старт
 function requestStart() {
-  if (countdown.active || scroll.running) return;
+  if (countdown.active || scroll.running || scroll.starting) return;
   if (scroll.max > 0 && scroll.pos >= scroll.max - 0.5) { scroll.pos = 0; applyPos(); }
-  if (S.countdown) runCountdown(beginScrolling);
-  else beginScrolling();
+  const token = ++startSeq;
+  const recPrep = (S.autoRecord && rec.state === 'idle')
+    ? prepareRecording().catch((err) => { showRecError(err); return false; })
+    : null;
+  // старт отменили, пока камера и микрофон готовились, — освобождаем их
+  if (recPrep) recPrep.then((ready) => { if (ready && token !== startSeq) discardPrepared(); });
+  const go = async () => {
+    if (recPrep) {
+      scroll.starting = true;
+      updateRunUI();
+      const ready = await recPrep;
+      scroll.starting = false;
+      if (token !== startSeq) { if (ready) discardPrepared(); updateRunUI(); return; } // старт отменили
+      if (ready) beginRecording();
+    }
+    beginScrolling();
+  };
+  if (S.countdown) runCountdown(go);
+  else go();
 }
 // Текст поехал
 function beginScrolling() {
   scroll.running = true;
   updateRunUI();
 }
-// Пауза (заодно отменяет отсчёт, если он идёт)
+// Пауза (заодно отменяет отсчёт или подготовку старта)
 function pause() {
+  startSeq++;
+  scroll.starting = false;
+  if (rec.state === 'ready') discardPrepared(); // запись подготовили, но текст так и не поехал
   if (countdown.active) stopCountdown();
   scroll.running = false;
   updateRunUI();
 }
-function toggleRun() { (scroll.running || countdown.active) ? pause() : requestStart(); }
+function toggleRun() { (scroll.running || countdown.active || scroll.starting) ? pause() : requestStart(); }
 // «Сначала»: вернуть текст в начало и остановить
 function restart() {
   pause();
@@ -1044,6 +1086,156 @@ $('#camSelect').addEventListener('change', (e) => switchCamera(e.target.value));
 if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
   navigator.mediaDevices.addEventListener('devicechange', refreshCameraList);
 }
+
+// ===== Запись видео (MediaRecorder) =====
+// В запись идут только видео с камеры и звук с микрофона — текст суфлёра
+// нарисован поверх страницы и в поток не попадает.
+// Состояния: idle → preparing → ready → recording → stopping → idle
+const rec = { state: 'idle', recorder: null, mic: null, chunks: [], mime: '', t0: 0 };
+
+function pickMime() {
+  const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  return types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+}
+
+function showRecError(err) {
+  if (err && err.kind === 'camera') $('#recMsg').innerHTML = mediaErrorHtml(err.err, 'камере');
+  else $('#recMsg').textContent = 'Не удалось начать запись: ' + (err && err.message ? err.message : err);
+  notify('Запись не началась — подробности в разделе «Запись»', 'error', 5000);
+}
+
+// Подготовить запись: включить камеру и микрофон, создать MediaRecorder (но ещё не писать)
+async function prepareRecording() {
+  if (rec.state !== 'idle') throw new Error('запись уже идёт');
+  if (!window.MediaRecorder) throw new Error('браузер не поддерживает запись видео (MediaRecorder)');
+  rec.state = 'preparing';
+  updateRecUI();
+  $('#recMsg').innerHTML = '';
+  try {
+    // камера: в «Чёрном экране» она включится только для записи, фон останется чёрным
+    let cam;
+    try { cam = await acquireCamera('record'); }
+    catch (err) { throw { kind: 'camera', err }; }
+    // микрофон: если недоступен — пишем без звука и честно об этом говорим
+    try {
+      rec.mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+    } catch (err) {
+      rec.mic = null;
+      $('#recMsg').innerHTML = mediaErrorHtml(err, 'микрофону') + '<br><b>Видео пишется без звука.</b>';
+      notify('Нет доступа к микрофону — запись без звука', 'warn', 5000);
+    }
+    const stream = new MediaStream([
+      ...cam.getVideoTracks(),
+      ...(rec.mic ? rec.mic.getAudioTracks() : []),
+    ]);
+    rec.mime = pickMime();
+    rec.chunks = [];
+    const r = new MediaRecorder(stream, rec.mime ? { mimeType: rec.mime, videoBitsPerSecond: 8e6 } : {});
+    r.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+    r.onstop = finishRecording;
+    r.onerror = (e) => { notify('Ошибка записи: ' + (e.error ? e.error.message : ''), 'error'); stopRecording(); };
+    // камеру отключили во время записи — останавливаем и сохраняем то, что успели
+    cam.getVideoTracks().forEach((t) => t.addEventListener('ended', stopRecording));
+    rec.recorder = r;
+    rec.state = 'ready';
+    return true;
+  } catch (err) {
+    cleanupRecording();
+    throw err;
+  }
+}
+
+function beginRecording() {
+  if (rec.state !== 'ready') return;
+  rec.recorder.start(1000); // куски по секунде, чтобы ничего не потерять
+  rec.state = 'recording';
+  rec.t0 = performance.now();
+  updateRecUI();
+}
+
+// Подготовленную, но не начатую запись отменяем (повторный вызов безопасен)
+function discardPrepared() {
+  if (rec.state !== 'ready') return;
+  cleanupRecording();
+}
+
+function stopRecording() {
+  if (rec.state !== 'recording') return;
+  rec.state = 'stopping';
+  updateRecUI();
+  rec.recorder.stop(); // дальше — finishRecording
+}
+
+// Запись остановлена: собираем файл и сразу скачиваем
+function finishRecording() {
+  if (rec.chunks.length) {
+    const blob = new Blob(rec.chunks, { type: rec.mime || 'video/webm' });
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    const name = `Запись-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.webm`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    notify('Видео сохранено: ' + name);
+  }
+  cleanupRecording();
+}
+
+// Освободить микрофон и камеру (камера останется, если она нужна для фона)
+function cleanupRecording() {
+  if (rec.mic) rec.mic.getTracks().forEach((t) => t.stop());
+  rec.mic = null;
+  rec.recorder = null;
+  rec.chunks = [];
+  rec.state = 'idle';
+  releaseCamera('record');
+  updateRecUI();
+}
+
+async function startRecording() {
+  try {
+    await prepareRecording();
+    beginRecording();
+  } catch (err) {
+    showRecError(err);
+  }
+}
+
+function updateRecUI() {
+  const b = $('#btnRecord');
+  b.disabled = rec.state === 'preparing' || rec.state === 'ready' || rec.state === 'stopping';
+  b.textContent = rec.state === 'recording' ? '⏹ Стоп'
+    : rec.state === 'preparing' || rec.state === 'ready' ? '… Подготовка'
+    : rec.state === 'stopping' ? '… Сохраняю' : '⏺ Записать';
+  $('#recIndicator').classList.toggle('show', rec.state === 'recording');
+  $('#recTime').textContent = '00:00';
+  // во время записи камеру не переключаем — иначе оборвётся видеопоток
+  $('#camSelect').disabled = rec.state !== 'idle';
+}
+
+// Таймер записи
+setInterval(() => {
+  if (rec.state !== 'recording') return;
+  const s = Math.floor((performance.now() - rec.t0) / 1000);
+  $('#recTime').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}, 250);
+
+$('#btnRecord').addEventListener('click', () => {
+  if (rec.state === 'recording') stopRecording();
+  else if (rec.state === 'idle') startRecording();
+});
+bindings.push(bindCheck('optAutoRecord', 'autoRecord'));
+
+// Не дать случайно закрыть вкладку посреди записи
+addEventListener('beforeunload', (e) => {
+  if (rec.state === 'recording') { e.preventDefault(); e.returnValue = ''; }
+});
 
 // ===== Полный экран =====
 // Разворачиваем всю страницу — так полный экран одинаково работает
