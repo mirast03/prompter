@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Телесуфлёр</title>
 <!-- Приложение: иконка, установка в Dock (Chrome и Safari), работа без интернета -->
 <!-- манифест подключается из скрипта ниже: с локального файла Chrome его не загружает -->
@@ -247,6 +247,7 @@
   }
   .toast.error { border-color: rgba(255,77,94,.6); }
   .toast.warn { border-color: rgba(255,179,71,.6); }
+  .share-toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
   @keyframes toastIn { from { opacity: 0; transform: translateY(-6px); } }
 
   /* Подсказка по горячим клавишам */
@@ -322,6 +323,67 @@
   /* Полоска прогресса прокрутки */
   .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
   #progressBar { height: 100%; width: 0; background: var(--accent); }
+
+  /* ===== Телефон и планшет ===== */
+  #safeProbe { position: fixed; top: 0; left: 0; width: 0; height: 0; padding-top: env(safe-area-inset-top); visibility: hidden; pointer-events: none; }
+  #btnPanelClose { display: none; }
+
+  /* Нижняя панель крупных кнопок */
+  #mobileBar {
+    display: none; position: fixed; left: 50%; transform: translateX(-50%); z-index: 55;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    gap: 6px; padding: 6px; border-radius: 30px;
+    background: rgba(18,20,25,.88); border: 1px solid var(--panel-border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    transition: opacity .3s;
+  }
+  #mobileBar button {
+    width: 48px; height: 48px; border-radius: 24px; border: none; cursor: pointer;
+    background: rgba(255,255,255,.08); font-size: 20px; touch-action: manipulation;
+  }
+  #mobileBar #mbPlay { width: 68px; background: var(--accent); color: #0b1020; font-weight: 700; }
+  #mobileBar #mbRecord { color: var(--danger); }
+  #mobileBar #mbRecord.rec-on { background: var(--danger); color: #fff; }
+  #mobileBar button:disabled { opacity: .4; }
+  body.running #mobileBar { opacity: .4; } /* во время прокрутки не мешает читать */
+  body.running #mobileBar:active { opacity: 1; }
+
+  /* Сенсорный экран: рамку окна и уголок проще поймать пальцем */
+  @media (pointer: coarse) {
+    body.panel-collapsed #mobileBar { display: flex; }
+    #win { touch-action: none; }
+    #viewport { inset: 16px; }
+    .win-grip { opacity: .5; width: 60px; height: 5px; margin-left: -30px; }
+    #winResize { opacity: .6; width: 34px; height: 34px; }
+    #keysHelp, .switch:has(#optHotkeys) { display: none; }
+    button, .switch, .seg label, summary { touch-action: manipulation; }
+  }
+
+  /* Узкий экран (телефон): настройки — шторка снизу */
+  @media (max-width: 760px) {
+    body.panel-collapsed #mobileBar { display: flex; }
+    #panel {
+      top: auto; left: 0; right: 0; width: auto; height: min(74dvh, 680px);
+      border-left: none; border-top: 1px solid var(--panel-border);
+      border-radius: 18px 18px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.5);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    body.panel-collapsed #panel { transform: translateY(105%); }
+    #panelToggle { display: none; }
+    #btnPanelClose { display: block; font-size: 18px; }
+    .panel-head { position: relative; padding-top: 18px; }
+    .panel-head::before { /* «язычок» шторки */
+      content: ""; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px;
+      border-radius: 2px; background: rgba(255,255,255,.2);
+    }
+    /* шрифт 16px — иначе iPhone увеличивает страницу при вводе */
+    input[type=text], textarea, select { font-size: 16px; }
+    .btn { padding: 10px 12px; }
+    #toasts { top: calc(10px + env(safe-area-inset-top)); width: 92vw; }
+    .toast { max-width: 92vw; }
+    #recIndicator { top: calc(10px + env(safe-area-inset-top)); }
+    #hud { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  }
 </style>
 </head>
 <body>
@@ -345,6 +407,17 @@
 <div id="countdown"><span></span></div>
 <div id="recIndicator"><i></i><span id="recTime">00:00</span></div>
 
+<!-- Нижняя панель кнопок (телефон и планшет) -->
+<nav id="mobileBar" aria-label="Управление">
+  <button id="mbRestart" title="Сначала">⏮</button>
+  <button id="mbSlower" title="Медленнее">−</button>
+  <button id="mbPlay" title="Старт / пауза">▶</button>
+  <button id="mbFaster" title="Быстрее">+</button>
+  <button id="mbRecord" title="Записать / стоп">⏺</button>
+  <button id="mbSettings" title="Настройки">⚙︎</button>
+</nav>
+<div id="safeProbe"></div>
+
 <!-- Кнопка сворачивания панели -->
 <button id="panelToggle" title="Свернуть / развернуть панель">›</button>
 
@@ -355,6 +428,7 @@
     <h1>Телесуфлёр</h1>
     <button class="icon-btn" id="btnShare" title="Поделиться ссылкой на суфлёр">🔗</button>
     <button class="icon-btn" id="btnInstall" title="Установить как приложение">⬇︎</button>
+    <button class="icon-btn" id="btnPanelClose" title="Скрыть настройки">✕</button>
   </div>
   <div class="install-hint notice info" id="installHint" hidden></div>
   <div class="panel-body">
@@ -532,7 +606,7 @@ function hexToRgba(hex, alpha) {
 const SAMPLE_TEXT =
 `Добрый день! Это пример текста для телесуфлёра.
 
-Вставьте свой сценарий в поле «Сценарий» на панели справа. Нажмите «Старт», и текст поедет.
+Вставьте свой сценарий в поле «Сценарий» в настройках. Нажмите «Старт», и текст поедет.
 
 Скорость, размер шрифта, цвета и подложку можно менять прямо во время прокрутки.
 
@@ -542,7 +616,7 @@ const SAMPLE_TEXT =
 
 const DEFAULTS = {
   text: SAMPLE_TEXT,
-  fontSize: 72,          // px
+  fontSize: PLATFORM.phone ? 40 : 72, // px (на телефоне экран меньше)
   textColor: '#ffffff',
   plateColor: '#000000',
   plateOpacity: 40,      // прозрачность подложки, %: 0 — сплошная, 100 — невидимая
@@ -710,7 +784,16 @@ const WIN_MIN_W = 220, WIN_MIN_H = 110;
 // Прямоугольник «под камерой»: по центру верхнего края экрана.
 // Камера MacBook — в центре верхней рамки экрана, поэтому считаем центр
 // именно экрана, а не окна браузера (окно Chrome может быть сдвинуто).
+// Узкий экран (телефон) — окно на всю ширину
+const isNarrow = () => innerWidth <= 760;
+// Отступ сверху под «чёлку» / строку состояния iPhone
+function safeTop() { return parseFloat(getComputedStyle($('#safeProbe')).paddingTop) || 0; }
+
 function cameraRect() {
+  if (isNarrow()) {
+    const w = innerWidth - 16, h = clamp(Math.round(innerHeight * 0.38), WIN_MIN_H, 420);
+    return { x: 8, y: Math.round(6 + safeTop()), w, h, camX: innerWidth / 2 };
+  }
   const w = clamp(Math.round(innerWidth * 0.55), WIN_MIN_W, 900);
   const h = clamp(Math.round(innerHeight * 0.32), WIN_MIN_H, 420);
   let camX = innerWidth / 2;
@@ -727,6 +810,10 @@ function cameraRect() {
 
 // Крупное окно: 75% экрана, по центру под камерой (для «Чёрного экрана»)
 function bigRect() {
+  if (isNarrow()) {
+    const top = Math.round(6 + safeTop());
+    return { x: 8, y: top, w: innerWidth - 16, h: Math.round(innerHeight * 0.75) };
+  }
   const { camX } = cameraRect();
   const w = Math.round(innerWidth * 0.75), h = Math.round(innerHeight * 0.75);
   return { x: Math.round(camX - w / 2), y: 6, w, h };
@@ -911,6 +998,8 @@ function updateRunUI() {
   btnPlay.textContent = countdown.active ? '✕ Отменить отсчёт'
     : scroll.starting ? '… Готовлю запись'
     : scroll.running ? '⏸ Пауза' : '▶ Старт';
+  $('#mbPlay').textContent = countdown.active || scroll.starting ? '✕' : scroll.running ? '⏸' : '▶';
+  document.body.classList.toggle('running', scroll.running);
 }
 
 // ===== Отсчёт 3-2-1 =====
@@ -1072,6 +1161,7 @@ let camOpening = null; // промис открытия камеры, чтобы
 function camConstraints() {
   const video = { width: { ideal: 1920 }, height: { ideal: 1080 } };
   if (S.cameraId) video.deviceId = { exact: S.cameraId };
+  else video.facingMode = 'user'; // на телефоне — фронтальная камера
   return { video, audio: false };
 }
 
@@ -1335,17 +1425,44 @@ function finishRecording() {
     const ext = type.includes('mp4') ? 'mp4' : 'webm';
     const d = new Date(), p = (n) => String(n).padStart(2, '0');
     const name = `Запись-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    notify('Видео сохранено: ' + name);
+    // На iPhone/iPad скачивание неудобно — предлагаем системное меню: «Сохранить видео» в Фото или Файлы
+    const file = new File([blob], name, { type });
+    if (PLATFORM.touch && navigator.canShare && navigator.canShare({ files: [file] })) offerShare(file);
+    else downloadBlob(blob, name);
   }
   cleanupRecording();
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  notify('Видео сохранено: ' + name);
+}
+
+// Плашка «Видео готово» с кнопкой: системное меню открывается только по нажатию
+function offerShare(file) {
+  const el = document.createElement('div');
+  el.className = 'toast share-toast';
+  el.innerHTML = '<div>🎬 Видео готово</div>';
+  const save = document.createElement('button');
+  save.className = 'btn primary';
+  save.textContent = 'Сохранить видео';
+  const close = document.createElement('button');
+  close.className = 'btn';
+  close.textContent = 'Скачать файлом';
+  save.addEventListener('click', async () => {
+    try { await navigator.share({ files: [file], title: file.name }); el.remove(); }
+    catch (err) { if (err.name !== 'AbortError') { downloadBlob(file, file.name); el.remove(); } }
+  });
+  close.addEventListener('click', () => { downloadBlob(file, file.name); el.remove(); });
+  el.append(save, close);
+  $('#toasts').appendChild(el);
 }
 
 // Освободить микрофон и камеру (камера останется, если она нужна для фона)
@@ -1375,6 +1492,10 @@ function updateRecUI() {
     : rec.state === 'preparing' || rec.state === 'ready' ? '… Подготовка'
     : rec.state === 'stopping' ? '… Сохраняю' : '⏺ Записать';
   $('#recIndicator').classList.toggle('show', rec.state === 'recording');
+  const mb = $('#mbRecord');
+  mb.disabled = b.disabled;
+  mb.textContent = rec.state === 'recording' ? '⏹' : '⏺';
+  mb.classList.toggle('rec-on', rec.state === 'recording');
   $('#recTime').textContent = '00:00';
   // во время записи камеру не переключаем — иначе оборвётся видеопоток
   $('#camSelect').disabled = rec.state !== 'idle';
@@ -1634,6 +1755,10 @@ function updateFullscreenUI() {
   $('#btnFullscreen').textContent = (document.fullscreenElement || document.webkitFullscreenElement) ? '⛶ Выйти из полного экрана' : '⛶ Во весь экран';
 }
 $('#btnFullscreen').addEventListener('click', toggleFullscreen);
+// на iPhone полноэкранного режима для страниц нет (его даёт установка на экран «Домой»)
+if (!document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) {
+  $('#btnFullscreen').hidden = true;
+}
 document.addEventListener('fullscreenchange', updateFullscreenUI);
 document.addEventListener('webkitfullscreenchange', updateFullscreenUI);
 
@@ -1647,6 +1772,29 @@ function setPanelOpen(open) {
   onSettingsChanged();
 }
 $('#panelToggle').addEventListener('click', () => setPanelOpen(!S.panelOpen));
+$('#btnPanelClose').addEventListener('click', () => setPanelOpen(false));
+
+// ===== Нижняя панель кнопок (телефон и планшет) =====
+$('#mbPlay').addEventListener('click', toggleRun);
+$('#mbRestart').addEventListener('click', restart);
+$('#mbSlower').addEventListener('click', () => changeSpeed(-5));
+$('#mbFaster').addEventListener('click', () => changeSpeed(+5));
+$('#mbRecord').addEventListener('click', () => $('#btnRecord').click());
+$('#mbSettings').addEventListener('click', () => setPanelOpen(true));
+
+// Тап по тексту на сенсорном экране — старт / пауза
+(function setupTapToPlay() {
+  let down = null;
+  viewport.addEventListener('pointerdown', (e) => {
+    down = e.pointerType === 'touch' && e.target.id !== 'readBand' ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+  });
+  viewport.addEventListener('pointerup', (e) => {
+    if (!down) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    if (moved < 12 && performance.now() - down.t < 400) toggleRun();
+    down = null;
+  });
+})();
 
 function applySections() {
   $$('details.section').forEach((d) => { if (d.id in S.sections) d.open = S.sections[d.id]; });
@@ -2006,7 +2154,9 @@ $('#btnInstall').addEventListener('click', async () => {
     installPrompt = null;
     return;
   }
-  if (!isWeb) {
+  if (isWeb && PLATFORM.ios) {
+    showInstallHint('На iPhone / iPad: в Safari нажмите <b>«Поделиться»</b> (квадрат со стрелкой) → <b>«На экран „Домой“»</b> → «Добавить». Суфлёр откроется как приложение, на весь экран.');
+  } else if (!isWeb) {
     showInstallHint(`Сейчас суфлёр открыт как файл — так его не установить. Откройте его по ссылке
       <a href="${PUBLIC_URL}" target="_blank" style="color:var(--accent)">${PUBLIC_URL}</a> и нажмите эту кнопку там.`);
   } else if (isSafari) {
