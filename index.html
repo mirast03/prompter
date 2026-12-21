@@ -144,12 +144,39 @@
   .notice.info  { background: var(--accent-dim); border: 1px solid rgba(122,162,255,.35); }
   .notice:empty { display: none; }
   .notice ol { margin: 6px 0 0; padding-left: 18px; }
+  textarea#script { min-height: 180px; resize: vertical; line-height: 1.5; }
+
+  /* ===== Окно с текстом суфлёра ===== */
+  #win {
+    position: absolute; left: 5%; top: 8%; width: 60%; height: 50%;
+    border-radius: 14px; z-index: 10;
+    /* фон подложки и параметры текста задаются из JS через переменные */
+    background: var(--plate, rgba(0,0,0,.55));
+  }
+  #viewport {
+    position: absolute; inset: 12px; overflow: hidden; border-radius: 6px;
+  }
+  #track {
+    position: absolute; left: 0; right: 0; top: 0;
+    padding: 0 3%;
+    font-size: var(--fs, 56px); line-height: var(--lh, 1.4);
+    color: var(--tc, #fff); text-align: var(--ta, left);
+    font-weight: 600; white-space: pre-wrap; overflow-wrap: break-word;
+    will-change: transform;
+  }
+  #track.empty { color: rgba(255,255,255,.35); font-weight: 400; }
 </style>
 </head>
 <body>
 
 <!-- Сцена: фон (камера или чёрный экран) и окно с текстом -->
-<div id="stage"></div>
+<div id="stage">
+  <div id="win">
+    <div id="viewport">
+      <div id="track"></div>
+    </div>
+  </div>
+</div>
 
 <!-- Кнопка сворачивания панели -->
 <button id="panelToggle" title="Свернуть / развернуть панель">›</button>
@@ -168,7 +195,41 @@
 
     <details class="section" id="secText" open>
       <summary>Текст</summary>
-      <div class="section-body"></div>
+      <div class="section-body">
+        <div class="field">
+          <label for="script">Сценарий</label>
+          <textarea id="script" spellcheck="false" placeholder="Вставьте или напишите текст сценария…"></textarea>
+        </div>
+        <div class="field">
+          <label for="fontSize">Размер шрифта <output id="fontSizeOut"></output></label>
+          <input type="range" id="fontSize" min="16" max="150" step="1">
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="textColor">Цвет текста</label>
+            <input type="color" id="textColor">
+          </div>
+          <div class="field">
+            <label for="plateColor">Цвет подложки</label>
+            <input type="color" id="plateColor">
+          </div>
+        </div>
+        <div class="field">
+          <label for="plateOpacity">Прозрачность подложки <output id="plateOpacityOut"></output></label>
+          <input type="range" id="plateOpacity" min="0" max="100" step="1">
+        </div>
+        <div class="field">
+          <label for="lineHeight">Межстрочный интервал <output id="lineHeightOut"></output></label>
+          <input type="range" id="lineHeight" min="1" max="2.5" step="0.05">
+        </div>
+        <div class="field">
+          <span class="label">Выравнивание</span>
+          <div class="seg">
+            <label><input type="radio" name="align" value="left"><span>Слева</span></label>
+            <label><input type="radio" name="align" value="center"><span>По центру</span></label>
+          </div>
+        </div>
+      </div>
     </details>
 
     <details class="section" id="secScroll" open>
@@ -199,6 +260,121 @@
 
 // ===== Короткие помощники =====
 const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Цвет #rrggbb + непрозрачность (0..1) → rgba()
+function hexToRgba(hex, alpha) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+// ===== Настройки по умолчанию =====
+const SAMPLE_TEXT =
+`Добрый день! Это пример текста для телесуфлёра.
+
+Вставьте свой сценарий в поле «Сценарий» на панели справа. Нажмите «Старт», и текст поедет.
+
+Скорость, размер шрифта, цвета и подложку можно менять прямо во время прокрутки.
+
+Окно с текстом можно двигать мышкой за рамку и растягивать за правый нижний угол. Кнопка «Поставить у камеры» поставит его прямо под объективом, чтобы взгляд был в камеру.
+
+Удачной записи!`;
+
+const DEFAULTS = {
+  text: SAMPLE_TEXT,
+  fontSize: 56,          // px
+  textColor: '#ffffff',
+  plateColor: '#000000',
+  plateOpacity: 40,      // прозрачность подложки, %: 0 — сплошная, 100 — невидимая
+  lineHeight: 1.4,
+  align: 'left',         // 'left' | 'center'
+};
+
+// Текущее состояние (S — «settings»)
+const S = structuredClone(DEFAULTS);
+
+// Вызывается после любого изменения настроек (здесь подключается автосохранение)
+function onSettingsChanged() {}
+
+// ===== Элементы сцены =====
+const win = $('#win');
+const viewport = $('#viewport');
+const track = $('#track');
+
+// ===== Текст: оформление =====
+function applyTextStyle() {
+  win.style.setProperty('--fs', S.fontSize + 'px');
+  win.style.setProperty('--lh', S.lineHeight);
+  win.style.setProperty('--tc', S.textColor);
+  win.style.setProperty('--ta', S.align);
+  win.style.setProperty('--plate', hexToRgba(S.plateColor, 1 - S.plateOpacity / 100));
+}
+
+// ===== Текст: содержимое =====
+function renderText() {
+  const empty = !S.text.trim();
+  track.classList.toggle('empty', empty);
+  track.textContent = empty ? 'Здесь появится текст сценария' : S.text;
+}
+
+// ===== Привязка элементов управления к настройкам =====
+// Ползунки, цвета, текстовые поля: значение ↔ S[key]
+function bindInput(id, key, { parse = (v) => v, format, onChange } = {}) {
+  const el = $('#' + id);
+  const out = $('#' + id + 'Out');
+  const show = () => { if (out) out.textContent = format ? format(S[key]) : S[key]; };
+  el.value = S[key];
+  show();
+  el.addEventListener('input', () => {
+    S[key] = parse(el.value);
+    show();
+    onChange && onChange();
+    onSettingsChanged();
+  });
+  // Позволяет обновить элемент, если настройка изменилась извне (сценарии, горячие клавиши)
+  return { sync() { el.value = S[key]; show(); } };
+}
+// Группа радио-кнопок
+function bindRadio(name, key, onChange) {
+  const els = $$(`input[name="${name}"]`);
+  const sync = () => els.forEach((r) => (r.checked = r.value === S[key]));
+  sync();
+  els.forEach((r) => r.addEventListener('change', () => {
+    if (!r.checked) return;
+    S[key] = r.value;
+    onChange && onChange();
+    onSettingsChanged();
+  }));
+  return { sync };
+}
+// Тумблер (checkbox)
+function bindCheck(id, key, onChange) {
+  const el = $('#' + id);
+  el.checked = !!S[key];
+  el.addEventListener('change', () => {
+    S[key] = el.checked;
+    onChange && onChange();
+    onSettingsChanged();
+  });
+  return { sync() { el.checked = !!S[key]; } };
+}
+
+// Все привязки — чтобы разом обновить панель после загрузки сценария
+const bindings = [];
+
+bindings.push(
+  bindInput('script', 'text', { onChange: renderText }),
+  bindInput('fontSize', 'fontSize', { parse: Number, format: (v) => v + ' px', onChange: applyTextStyle }),
+  bindInput('textColor', 'textColor', { onChange: applyTextStyle }),
+  bindInput('plateColor', 'plateColor', { onChange: applyTextStyle }),
+  bindInput('plateOpacity', 'plateOpacity', { parse: Number, format: (v) => v + '%', onChange: applyTextStyle }),
+  bindInput('lineHeight', 'lineHeight', { parse: Number, format: (v) => v.toFixed(2), onChange: applyTextStyle }),
+  bindRadio('align', 'align', applyTextStyle),
+);
+
+applyTextStyle();
+renderText();
 
 // ===== Панель: сворачивание =====
 function setPanelOpen(open) {
